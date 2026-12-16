@@ -135,7 +135,7 @@ jobs:
           git clone https://github.com/TinyCC/tinycc.git /src/tinycc
           cd /src/tinycc
           git checkout "${TINYCC_COMMIT}"
-          ./configure --cpu=i386 --config-musl --prefix=/usr --crtprefix=/usr/lib --libpaths=/usr/lib --sysincludepaths=/usr/include:/usr/lib/tcc/include
+          ./configure --cpu=i386 --config-musl --prefix=/usr --crtprefix=/usr/lib --libpaths=/usr/lib --sysincludepaths='{B}/include:/usr/include'
           make -j"$(nproc)"
           make DESTDIR=/tcc-out install
 
