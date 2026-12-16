@@ -41,12 +41,12 @@ jobs:
           }
 
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -63,7 +63,7 @@ jobs:
         run: npm ci
 
       - name: Cache bundled WASM runtimes
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             src-tauri/resources/runtimes
@@ -74,7 +74,7 @@ jobs:
         run: npm run fetch:runtimes
 
       - name: Cache cloudflared sidecar (Windows x64)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: src-tauri/binaries
           key: safegrade-cloudflared-win-${{ hashFiles('scripts/fetch-cloudflared.mjs') }}
@@ -129,7 +129,7 @@ jobs:
           Get-ChildItem release-assets
 
       - name: Upload Windows artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: safegrade-windows
           path: release-assets/*
@@ -141,12 +141,12 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -165,7 +165,7 @@ jobs:
         run: npm ci
 
       - name: Cache bundled WASM runtimes
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             src-tauri/resources/runtimes
@@ -176,7 +176,7 @@ jobs:
         run: npm run fetch:runtimes
 
       - name: Cache cloudflared sidecars (macOS Universal)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: src-tauri/binaries
           key: safegrade-cloudflared-mac-univ-${{ hashFiles('scripts/fetch-cloudflared.mjs') }}
@@ -242,7 +242,7 @@ jobs:
           ls -lh release-assets
 
       - name: Upload macOS artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: safegrade-macos
           path: release-assets/*
@@ -254,7 +254,7 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref }}
 
@@ -271,7 +271,7 @@ jobs:
             pkg-config
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -288,7 +288,7 @@ jobs:
         run: npm ci
 
       - name: Cache bundled WASM runtimes
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             src-tauri/resources/runtimes
@@ -299,7 +299,7 @@ jobs:
         run: npm run fetch:runtimes
 
       - name: Cache cloudflared sidecar (Linux x64)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: src-tauri/binaries
           key: safegrade-cloudflared-linux-${{ hashFiles('scripts/fetch-cloudflared.mjs') }}
@@ -342,7 +342,7 @@ jobs:
           ls -lh release-assets
 
       - name: Upload Linux artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: safegrade-linux
           path: release-assets/*
@@ -365,7 +365,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download built artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: dist-release
           merge-multiple: true
@@ -426,7 +426,7 @@ jobs:
 
       - name: Generate SLSA Build Provenance Attestations (free on public repos)
         continue-on-error: true
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             dist-release/*.dmg
