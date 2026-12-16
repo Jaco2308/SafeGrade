@@ -39,7 +39,7 @@
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-opener": "^2.7.3",
     "dompurify": "^3.2.4",
-    "lucide-react": "^1.90.0",
+    "lucide-react": "^1.91.0",
     "marked": "^15.0.0",
     "quickjs-emscripten-core": "0.32.0",
     "react": "^19.3.1",
