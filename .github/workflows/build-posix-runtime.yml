@@ -28,6 +28,8 @@ jobs:
       SEABIOS_SHA256: "73e3f359102e3a9982c35fce98eb7cd08f18303ac7f1ba6ebfbe6cdc1c244d98"
       VGABIOS_SHA256: "a4bc0d80cc3ca028c73dafa8fee396b8d054ce87ebd8abfbd31b06b437607880"
       TINYCC_COMMIT: "6b8bc7fc03fc49d4bbf85bf675b17a3eba4ff634"
+      ALPINE_MINIROOTFS_URL: "https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/x86/alpine-minirootfs-3.21.10-x86.tar.gz"
+      ALPINE_MINIROOTFS_SHA256: "d24bafe27af737d8427d745fcf91709dcdaaf014278983f5f6b22c1fe3e6f069"
     steps:
       - name: Install kernel build tools
         run: |
@@ -99,6 +101,7 @@ jobs:
           CONFIG_SERIAL_8250_CONSOLE=y
           CONFIG_SERIAL_8250_NR_UARTS=4
           CONFIG_SERIAL_8250_RUNTIME_UARTS=4
+          CONFIG_SERIAL_8250_SHARE_IRQ=y
           CONFIG_NET=y
           CONFIG_UNIX=y
           # CONFIG_INET is not set
@@ -127,12 +130,12 @@ jobs:
           cat <<'BUILD_SH' > work/rootfs-build/build.sh
           #!/bin/sh
           set -eu
-          apk add --no-cache build-base musl-dev linux-headers git cpio
+          apk add --no-cache build-base musl-dev linux-headers git cpio ca-certificates
 
           git clone https://github.com/TinyCC/tinycc.git /src/tinycc
           cd /src/tinycc
           git checkout "${TINYCC_COMMIT}"
-          ./configure --config-musl --prefix=/usr --crtprefix=/usr/lib --libpaths=/usr/lib --sysincludepaths=/usr/include:/usr/lib/tcc/include
+          ./configure --cpu=i386 --config-musl --prefix=/usr --crtprefix=/usr/lib --libpaths=/usr/lib --sysincludepaths=/usr/include:/usr/lib/tcc/include
           make -j"$(nproc)"
           make DESTDIR=/tcc-out install
 
@@ -147,6 +150,7 @@ jobs:
 
           cp /lib/ld-musl-i386.so.1 "$R/lib/ld-musl-i386.so.1"
           ln -sf ld-musl-i386.so.1 "$R/lib/libc.musl-i386.so.1"
+          ln -sf ../../lib/ld-musl-i386.so.1 "$R/usr/lib/libc.so"
 
           cp /tcc-out/usr/bin/tcc "$R/usr/bin/tcc"
           cp -a /tcc-out/usr/lib/tcc/. "$R/usr/lib/tcc/"
@@ -294,17 +298,45 @@ jobs:
           INIT_SH
           chmod 755 "$R/init"
 
+          # Sanity-test TinyCC compilation inside the minimal rootfs before packing
+          cat <<'SANITY' > "$R/tmp/sanity.c"
+          #include <stdio.h>
+          #include <unistd.h>
+          #include <pthread.h>
+          int main(void) { printf("OK %d\n", (int)getpid()); return 0; }
+          SANITY
+          chroot "$R" /usr/bin/tcc -Wall -o /tmp/sanity /tmp/sanity.c /opt/sg_unbuf.c -lm -lpthread
+          chroot "$R" /tmp/sanity
+          rm -f "$R/tmp/sanity.c" "$R/tmp/sanity"
+
           cd "$R"
           find . | sort | cpio -o -H newc --owner=0:0 2>/dev/null | gzip -9 > /out/initramfs.cpio.gz
           ls -lh /out/initramfs.cpio.gz
           BUILD_SH
           chmod +x work/rootfs-build/build.sh
 
-          docker run --rm --platform linux/386 \
-            -e TINYCC_COMMIT="${TINYCC_COMMIT}" \
-            -v "$GITHUB_WORKSPACE/work/rootfs-build/build.sh:/build.sh:ro" \
-            -v "$GITHUB_WORKSPACE/work/pack:/out" \
-            alpine:3.21 /bin/sh /build.sh
+          # Use SHA-256-verified official Alpine i386 minirootfs directly (no Docker Hub dependency)
+          curl -fsSL "${ALPINE_MINIROOTFS_URL}" -o work/alpine-minirootfs.tar.gz
+          echo "${ALPINE_MINIROOTFS_SHA256}  work/alpine-minirootfs.tar.gz" | sha256sum -c -
+          mkdir -p work/alpine-chroot/out
+          sudo tar -xzf work/alpine-minirootfs.tar.gz -C work/alpine-chroot
+          sudo cp /etc/resolv.conf work/alpine-chroot/etc/resolv.conf
+          sudo cp work/rootfs-build/build.sh work/alpine-chroot/build.sh
+          sudo mount --bind /dev work/alpine-chroot/dev
+          sudo mount --bind /proc work/alpine-chroot/proc
+          sudo mount --bind /sys work/alpine-chroot/sys
+          sudo mount --bind "$GITHUB_WORKSPACE/work/pack" work/alpine-chroot/out
+          cleanup_chroot() {
+            sudo umount -lf work/alpine-chroot/out work/alpine-chroot/sys work/alpine-chroot/proc work/alpine-chroot/dev 2>/dev/null || true
+          }
+          trap cleanup_chroot EXIT
+          sudo linux32 chroot work/alpine-chroot /usr/bin/env -i \
+            PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            TINYCC_COMMIT="${TINYCC_COMMIT}" \
+            /bin/sh /build.sh
+          cleanup_chroot
+          trap - EXIT
+          sudo chown "$(id -u):$(id -g)" "$GITHUB_WORKSPACE/work/pack/initramfs.cpio.gz"
 
       - name: Live End-to-End Verification on v86 (fork, pipe, scanf prompt, pthread, fork-bomb, no-net)
         run: |
@@ -331,7 +363,7 @@ jobs:
             vga_bios: { buffer: readBuf("vgabios.bin") },
             bzimage: { buffer: readBuf("bzImage") },
             initrd: { buffer: readBuf("initramfs.cpio.gz") },
-            cmdline: "console=ttyS0 quiet loglevel=0 init=/init",
+            cmdline: "console=ttyS3 quiet loglevel=0 init=/init",
             uart1: true,
             uart2: true,
             autostart: true,
