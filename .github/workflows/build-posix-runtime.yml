@@ -81,6 +81,8 @@ jobs:
           CONFIG_EVENTFD=y
           CONFIG_AIO=y
           CONFIG_POSIX_TIMERS=y
+          CONFIG_HIGH_RES_TIMERS=y
+          CONFIG_NO_HZ_IDLE=y
           CONFIG_SYSVIPC=y
           CONFIG_POSIX_MQUEUE=y
           CONFIG_SHMEM=y
@@ -171,14 +173,15 @@ jobs:
           }
           UNBUF
 
-          # Minimal hardened privilege-dropping & rlimit launcher (`I33`)
+          # Minimal hardened privilege-dropping, rlimit & watchdog launcher (`I33`)
           cat <<'EXEC_C' > /tmp/sg_exec.c
           #include <errno.h>
           #include <signal.h>
           #include <stdio.h>
           #include <stdlib.h>
           #include <sys/resource.h>
-          #include <termios.h>
+          #include <sys/wait.h>
+          #include <time.h>
           #include <unistd.h>
 
           static void set_lim(int res, rlim_t val) {
@@ -189,25 +192,63 @@ jobs:
           }
 
           int main(int argc, char **argv) {
-              if (argc < 2) return 2;
-              setsid();
-              tcflush(0, TCIFLUSH);
-              set_lim(RLIMIT_NPROC, 32);
-              set_lim(RLIMIT_AS, 64UL * 1024UL * 1024UL);
-              set_lim(RLIMIT_FSIZE, 1024UL * 1024UL);
-              set_lim(RLIMIT_CORE, 0);
-              set_lim(RLIMIT_NOFILE, 64);
-              if (setgid(65534) != 0 || setuid(65534) != 0) {
-                  perror("setuid");
+              if (argc < 3) return 2;
+              int timeout_sec = atoi(argv[1]);
+              if (timeout_sec <= 0) timeout_sec = 60;
+
+              pid_t pid = fork();
+              if (pid < 0) {
+                  perror("sg-exec fork");
                   return 126;
               }
-              if (chdir("/tmp/work") != 0) {
-                  perror("chdir");
-                  return 126;
+              if (pid == 0) {
+                  setpgid(0, 0);
+                  set_lim(RLIMIT_NPROC, 32);
+                  set_lim(RLIMIT_AS, 64UL * 1024UL * 1024UL);
+                  set_lim(RLIMIT_FSIZE, 1024UL * 1024UL);
+                  set_lim(RLIMIT_CPU, 15);
+                  set_lim(RLIMIT_CORE, 0);
+                  set_lim(RLIMIT_NOFILE, 64);
+                  if (setgid(65534) != 0 || setuid(65534) != 0) {
+                      perror("sg-exec setuid");
+                      _exit(126);
+                  }
+                  if (chdir("/tmp/work") != 0) {
+                      perror("sg-exec chdir");
+                      _exit(126);
+                  }
+                  execv(argv[2], &argv[2]);
+                  perror("sg-exec execv");
+                  _exit(127);
               }
-              execv(argv[1], &argv[1]);
-              perror("execv");
-              return 127;
+
+              struct timespec start, now;
+              clock_gettime(CLOCK_MONOTONIC, &start);
+              int status = 0;
+              for (;;) {
+                  pid_t w = waitpid(pid, &status, WNOHANG);
+                  if (w == pid) {
+                      if (WIFEXITED(status)) return WEXITSTATUS(status);
+                      if (WIFSIGNALED(status)) {
+                          fprintf(stderr, "Processo terminato dal segnale %d\n", WTERMSIG(status));
+                          return 128 + WTERMSIG(status);
+                      }
+                      return 1;
+                  }
+                  if (w < 0 && errno != EINTR) {
+                      return 1;
+                  }
+                  clock_gettime(CLOCK_MONOTONIC, &now);
+                  if ((long)(now.tv_sec - start.tv_sec) >= timeout_sec) {
+                      kill(-pid, SIGKILL);
+                      kill(pid, SIGKILL);
+                      waitpid(pid, &status, 0);
+                      fprintf(stderr, "Timeout di esecuzione (%ds) superato.\n", timeout_sec);
+                      return 124;
+                  }
+                  struct timespec ts = { 0, 10000000 };
+                  nanosleep(&ts, NULL);
+              }
           }
           EXEC_C
           gcc -O2 -Wall -o "$R/usr/bin/sg-exec" /tmp/sg_exec.c
@@ -287,7 +328,7 @@ jobs:
                 chmod 755 /tmp/work/prog
                 stty -F /dev/ttyS1 115200 sane clocal -echo icrnl -onlcr -ixon -ixoff -crtscts 2>/dev/null || true
                 printf 'SG_RUNNING %s\n' "$nonce" >&3
-                timeout -k 1 15 /usr/bin/sg-exec /tmp/work/prog </dev/ttyS1 >/dev/ttyS1 2>/dev/ttyS2
+                /usr/bin/sg-exec 60 /tmp/work/prog </dev/ttyS1 >/dev/ttyS1 2>/dev/ttyS2
                 rc=$?
                 /usr/bin/sg-reap 2>/dev/null || true
                 rm -rf /tmp/work
@@ -315,7 +356,7 @@ jobs:
           }
           SANITY
           chroot "$R" /usr/bin/tcc -Wall -o /tmp/work/sanity /tmp/work/sanity.c /opt/sg_unbuf.c -lm -lpthread
-          chroot "$R" /bin/timeout -k 1 15 /usr/bin/sg-exec /tmp/work/sanity
+          chroot "$R" /usr/bin/sg-exec 15 /tmp/work/sanity
           rm -rf "$R/tmp/work"
 
           cd "$R"
