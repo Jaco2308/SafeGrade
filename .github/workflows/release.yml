@@ -63,7 +63,7 @@ jobs:
         run: npm ci
 
       - name: Cache bundled WASM runtimes
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             src-tauri/resources/runtimes
@@ -74,7 +74,7 @@ jobs:
         run: npm run fetch:runtimes
 
       - name: Cache cloudflared sidecar (Windows x64)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: src-tauri/binaries
           key: safegrade-cloudflared-win-${{ hashFiles('scripts/fetch-cloudflared.mjs') }}
@@ -165,7 +165,7 @@ jobs:
         run: npm ci
 
       - name: Cache bundled WASM runtimes
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             src-tauri/resources/runtimes
@@ -176,7 +176,7 @@ jobs:
         run: npm run fetch:runtimes
 
       - name: Cache cloudflared sidecars (macOS Universal)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: src-tauri/binaries
           key: safegrade-cloudflared-mac-univ-${{ hashFiles('scripts/fetch-cloudflared.mjs') }}
@@ -280,7 +280,7 @@ jobs:
         run: npm ci
 
       - name: Cache bundled WASM runtimes
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             src-tauri/resources/runtimes
@@ -291,7 +291,7 @@ jobs:
         run: npm run fetch:runtimes
 
       - name: Cache cloudflared sidecar (Linux x64)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: src-tauri/binaries
           key: safegrade-cloudflared-linux-${{ hashFiles('scripts/fetch-cloudflared.mjs') }}
