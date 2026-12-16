@@ -69,8 +69,8 @@
    - Ogni nuovo codice su percorsi, processi, permessi o UI finestra deve compilare e passare `cargo test` su macOS, Windows e Linux.
    - Centralizza tutta la logica OS-specifica in `src-tauri/src/platform.rs` e usa `#[cfg(unix)]` / `#[cfg(target_os = "windows")]` / `#[cfg(target_os = "macos")]` / `#[cfg(target_os = "linux")]`.
 6. **Build su macOS locale:**
-   - Passa sempre `CARGO_HTTP_CAINFO="$SSL_CERT_FILE"` a `cargo` e `npm run tauri build` sul Mac del docente (altrimenti OpenSSL/curl di Cargo può fallire su certificati in ambienti con proxy/CA locale).
-   - Per build locali rapide su Mac usa `-- --bundles app` (evita `--bundles dmg` in locale/headless perché `bundle_dmg.sh` usa AppleScript/Finder; su CI il `.dmg` è generato in modo deterministico con `hdiutil`).
+   - Passa `CARGO_HTTP_CAINFO="$SSL_CERT_FILE"` **solo se `SSL_CERT_FILE` è valorizzata** (passarla vuota provoca errore curl SSL 77 in Cargo).
+   - Per build locali rapide su Mac usa `-- --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'` (evita `--bundles dmg` in locale/headless perché `bundle_dmg.sh` usa AppleScript/Finder, ed evita la richiesta della chiave privata Ed25519 che resta solo nei GitHub Actions Secrets; su CI il `.dmg` e il pacchetto updater firmato sono generati automaticamente).
 
 ---
 
@@ -147,17 +147,22 @@
 ### Verifica completa prima di qualsiasi commit/build
 ```bash
 npm run fetch:deps
+npm audit --omit=dev
 npm run typecheck
 npm run build:all
 npm run lint:hallmark
-(cd src-tauri && CARGO_HTTP_CAINFO="${SSL_CERT_FILE:-}" cargo test)
+(cd src-tauri && if [[ -n "${SSL_CERT_FILE:-}" ]]; then CARGO_HTTP_CAINFO="$SSL_CERT_FILE" cargo test; else cargo test; fi)
 # Controllo zero sourcemaps:
 find dist -name "*.map"
 ```
 
 ### Build locale rapida su macOS (~20s)
 ```bash
-CARGO_HTTP_CAINFO="$SSL_CERT_FILE" npm run tauri build -- --bundles app
+if [[ -n "${SSL_CERT_FILE:-}" ]]; then
+  CARGO_HTTP_CAINFO="$SSL_CERT_FILE" npm run tauri build -- --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'
+else
+  npm run tauri build -- --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'
+fi
 touch src-tauri/target/release/bundle/macos/SafeGrade.app
 ```
 Output: `src-tauri/target/release/bundle/macos/SafeGrade.app`.
@@ -165,11 +170,13 @@ Output: `src-tauri/target/release/bundle/macos/SafeGrade.app`.
 ### Pubblicare un aggiornamento sincronizzato macOS Universal + Windows + Linux su GitHub
 ```bash
 # Assicurati prima di aver committato tutte le modifiche su main:
-./scripts/release.sh 0.4.0
+./scripts/release.sh 0.4.1
 ```
+Lo script aggiorna le versioni, esegue il gate completo, fa push su `origin` (`Jaco2308/SafeGrade`, pubblica) e `private` (`Jaco2308/SafeGrade-private`, backup) e avvia `release.yml` su `main` (`target=all`, con firma Ed25519 `latest.json`, `SHA256SUMS.txt` e attestazioni SLSA). Per specchiare anche gli asset binari della Release su `SafeGrade-private` senza consumare minuti CI privati, scaricali con `gh release download vX.Y.Z --repo Jaco2308/SafeGrade` e caricali con `gh release create vX.Y.Z ... --repo Jaco2308/SafeGrade-private`.
+
 Oppure build mirata manuale da GitHub Actions (es. solo Windows):
 ```bash
-gh workflow run release.yml --ref main -f target=windows -f release_tag=v0.4.0
+gh workflow run release.yml --ref main -f target=windows -f release_tag=v0.4.1
 gh run watch
 ```
 
