@@ -1,0 +1,19 @@
+name: Proponi una funzionalità
+description: Suggerisci un miglioramento per SafeGrade
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Esigenza didattica o tecnica
+      description: Quale problema in laboratorio o in correzione risolverebbe questa proposta?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Soluzione proposta
+      description: Come immagini il funzionamento?
+    validations:
+      required: true

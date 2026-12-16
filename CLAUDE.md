@@ -1,0 +1,13 @@
+# SafeGrade — Istruzioni per Agenti AI (`CLAUDE.md`)
+
+Leggi subito **[AGENTS.md](./AGENTS.md)** (guida operativa completa, mappa file e comandi) e, quando tocchi architettura o sicurezza, **[ARCHITECTURE.md](./ARCHITECTURE.md)** e **[THREAT-MODEL.md](./THREAT-MODEL.md)**.
+
+## Guardrail critici da ricordare sempre
+1. **NON cambiare `"identifier": "com.safegrade.app"`** in `src-tauri/tauri.conf.json` e **non cancellare** il DB live (`~/Library/Application Support/com.safegrade.app/safegrade.db` su macOS, `%APPDATA%\com.safegrade.app\safegrade.db` su Windows, `~/.local/share/com.safegrade.app/safegrade.db` su Linux).
+2. **Design Hallmark `Console` (dark + light):** zero colori letterali fuori da `frontend/src/styles/tokens.css`, usa `NumericStepper` (mai `<input type="number">`), bottoni `<= 24` char, apostrofi tipografici `’`, verifica `npm run lint:hallmark` → `0 FAIL, 0 REFLEX, 0 WARN`.
+3. **Sicurezza (`THREAT-MODEL.md` — `I1–I32`, `G1–G3`):** nessuna password SEB in chiaro in DB o Portachiavi (solo `"sha256:<hex>"` in DB; visibile solo in RAM finché la sessione è live, azzerata subito a chiusura/scadenza/uscita `I32`), immagini solo raster PNG/JPEG/WebP validate per magic bytes (`I28`, zero SVG), zero codice studente eseguito sul PC docente (tutti gli 8 linguaggi girano in iframe/Web Worker client-side con CSP ermetica, header `COOP/COEP/CORP` e zero `eval`), tunnel HTTPS multi-provider hardened (`I31`, Tunnelmole pure-Rust WSS + `localhost.run` SSH con chiavi host pinnate e `PubkeyAuthentication=no`), tutti i subprocess (`cloudflared`, `ssh`, `ollama`, `agy`, CLI AI) devono usare `platform::apply_sanitized_env` (`env_clear()` + `CREATE_NO_WINDOW`), `0` file `.map` in `dist/`, domande `closed` strettamente tutto-o-niente.
+4. **Ollama on-demand:** resta spento (`0 MB` RAM) in standby; SafeGrade lo avvia solo su richiesta e lo chiude su `RunEvent::Exit`. Non riattivare `brew services start ollama`.
+5. **Cross-platform macOS + Windows + Linux:** isola ogni logica OS-specifica in `src-tauri/src/platform.rs` e usa `#[cfg(...)]`.
+6. **Build macOS locale:** esegui `npm run fetch:deps` (runtime WASM + sidecar `cloudflared`), `CARGO_HTTP_CAINFO="$SSL_CERT_FILE" cargo test` e `CARGO_HTTP_CAINFO="$SSL_CERT_FILE" npm run tauri build -- --bundles app`.
+7. **Release macOS Universal + Windows + Linux:** committa su `main` e lancia `./scripts/release.sh <X.Y.Z>` (pubblica `.dmg`, `-setup.exe`, `.AppImage`/`.deb`, `SHA256SUMS.txt` e attestazioni SLSA su GitHub Releases di `Jaco2308/SafeGrade`).
+8. **Privacy Git:** non committare mai `*.db*`, `*.seb`, `*.consegna`, `.env*`, dati studenti o percorsi locali personali.

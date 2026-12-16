@@ -1,0 +1,442 @@
+name: Release SafeGrade (macOS Universal + Windows + Linux)
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Piattaforme da compilare"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - macos
+          - windows
+          - linux
+      release_tag:
+        description: "Tag Release GitHub (es. v0.4.0; lascia vuoto per allegare solo come artifact del workflow)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    name: Build Windows (x64 NSIS)
+    if: inputs.target == 'all' || inputs.target == 'windows'
+    runs-on: windows-latest
+    steps:
+      - name: Exclude CI build paths from Windows Defender
+        shell: pwsh
+        run: |
+          try {
+            Add-MpPreference -ExclusionPath "${{ github.workspace }}"
+            Add-MpPreference -ExclusionPath "$env:USERPROFILE\.cargo"
+            Add-MpPreference -ExclusionPath "$env:USERPROFILE\.rustup"
+            Add-MpPreference -ExclusionPath "$env:LOCALAPPDATA\npm-cache"
+          } catch {
+            Write-Warning "Impossibile aggiungere esclusioni Defender sul runner: $_"
+          }
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Cache bundled WASM runtimes
+        uses: actions/cache@v4
+        with:
+          path: |
+            src-tauri/resources/runtimes
+            frontend/runner-vendor
+          key: safegrade-runtimes-${{ hashFiles('scripts/fetch-bundled-runtimes.mjs') }}
+
+      - name: Fetch & verify bundled WASM runtimes (SHA-256)
+        run: npm run fetch:runtimes
+
+      - name: Cache cloudflared sidecar (Windows x64)
+        uses: actions/cache@v4
+        with:
+          path: src-tauri/binaries
+          key: safegrade-cloudflared-win-${{ hashFiles('scripts/fetch-cloudflared.mjs') }}
+
+      - name: Fetch & verify cloudflared sidecar (SHA-256)
+        run: npm run fetch:cloudflared
+
+      - name: Typecheck & build frontend bundles
+        run: |
+          npm run typecheck
+          npm run build:all
+
+      - name: Verify zero sourcemaps in dist
+        shell: pwsh
+        run: |
+          $maps = Get-ChildItem -Path dist -Recurse -Filter "*.map" -ErrorAction SilentlyContinue
+          if ($maps) {
+            Write-Error "Trovati file .map in dist/: $($maps.FullName -join ', ')"
+            exit 1
+          }
+
+      - name: Run Rust unit & integration tests on Windows (release profile)
+        working-directory: src-tauri
+        run: cargo test --release
+
+      - name: Verify bundled cloudflared sidecar and build Windows NSIS installer
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if (-not (Test-Path "src-tauri/binaries/cloudflared-x86_64-pc-windows-msvc.exe")) {
+            Write-Error "Sidecar cloudflared Windows mancante!"
+            exit 1
+          }
+          npx tauri build --bundles nsis
+
+      - name: Stage Windows release artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          $exe = Get-ChildItem -Path "src-tauri/target/release/bundle/nsis" -Filter "*.exe" | Select-Object -First 1
+          if (-not $exe) {
+            Write-Error "Installer NSIS .exe non trovato!"
+            exit 1
+          }
+          Copy-Item $exe.FullName -Destination "release-assets/$($exe.Name)"
+          $sig = Get-ChildItem -Path "src-tauri/target/release/bundle/nsis" -Filter "*.exe.sig" | Select-Object -First 1
+          if ($sig) {
+            Copy-Item $sig.FullName -Destination "release-assets/$($sig.Name)"
+          }
+          Get-ChildItem release-assets
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: safegrade-windows
+          path: release-assets/*
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS (Universal arm64 + x86_64 DMG)
+    if: inputs.target == 'all' || inputs.target == 'macos'
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable (arm64 + x86_64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache Rust build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Cache bundled WASM runtimes
+        uses: actions/cache@v4
+        with:
+          path: |
+            src-tauri/resources/runtimes
+            frontend/runner-vendor
+          key: safegrade-runtimes-${{ hashFiles('scripts/fetch-bundled-runtimes.mjs') }}
+
+      - name: Fetch & verify bundled WASM runtimes (SHA-256)
+        run: npm run fetch:runtimes
+
+      - name: Cache cloudflared sidecars (macOS Universal)
+        uses: actions/cache@v4
+        with:
+          path: src-tauri/binaries
+          key: safegrade-cloudflared-mac-univ-${{ hashFiles('scripts/fetch-cloudflared.mjs') }}
+
+      - name: Fetch & verify cloudflared sidecars (macOS arm64 + x86_64 + lipo)
+        run: node scripts/fetch-cloudflared.mjs --target darwin-universal
+
+      - name: Typecheck & build frontend bundles
+        run: |
+          npm run typecheck
+          npm run build:all
+
+      - name: Verify zero sourcemaps in dist
+        run: |
+          if find dist -name "*.map" | grep -q .; then
+            echo "Errore: trovati file .map in dist/"
+            exit 1
+          fi
+
+      - name: Run Rust unit & integration tests on macOS (release profile)
+        working-directory: src-tauri
+        run: cargo test --release
+
+      - name: Build macOS Universal SafeGrade.app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          npx tauri build --target universal-apple-darwin --bundles app
+          APP_PATH="src-tauri/target/universal-apple-darwin/release/bundle/macos/SafeGrade.app"
+          test -d "${APP_PATH}"
+          # Ensure bundled cloudflared inside SafeGrade.app is a true universal fat binary
+          cp "src-tauri/binaries/cloudflared-universal-apple-darwin" "${APP_PATH}/Contents/MacOS/cloudflared"
+          chmod 755 "${APP_PATH}/Contents/MacOS/cloudflared"
+          APP_ARCHS=$(lipo -archs "${APP_PATH}/Contents/MacOS/safegrade")
+          CF_ARCHS=$(lipo -archs "${APP_PATH}/Contents/MacOS/cloudflared")
+          echo "SafeGrade archs: ${APP_ARCHS}"
+          echo "cloudflared archs: ${CF_ARCHS}"
+          echo "${APP_ARCHS}" | grep -q "arm64" && echo "${APP_ARCHS}" | grep -q "x86_64"
+          echo "${CF_ARCHS}" | grep -q "arm64" && echo "${CF_ARCHS}" | grep -q "x86_64"
+
+      - name: Package deterministic macOS Universal DMG & updater archive
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          APP_DIR="src-tauri/target/universal-apple-darwin/release/bundle/macos"
+          DMG_NAME="SafeGrade_${VERSION}_universal.dmg"
+          mkdir -p dmg-staging release-assets
+          cp -R "${APP_DIR}/SafeGrade.app" dmg-staging/
+          ln -s /Applications dmg-staging/Applications
+          hdiutil create -volname "SafeGrade" -srcfolder dmg-staging -ov -format UDZO "release-assets/${DMG_NAME}"
+          if [ -f "${APP_DIR}/SafeGrade.app.tar.gz" ] && [ -f "${APP_DIR}/SafeGrade.app.tar.gz.sig" ]; then
+            cp "${APP_DIR}/SafeGrade.app.tar.gz" "release-assets/SafeGrade_${VERSION}_universal.app.tar.gz"
+            cp "${APP_DIR}/SafeGrade.app.tar.gz.sig" "release-assets/SafeGrade_${VERSION}_universal.app.tar.gz.sig"
+          fi
+          ls -lh release-assets
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: safegrade-macos
+          path: release-assets/*
+          if-no-files-found: error
+
+  build-linux:
+    name: Build Linux (x64 AppImage + deb)
+    if: inputs.target == 'all' || inputs.target == 'linux'
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref }}
+
+      - name: Install Linux Tauri & keyring dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libsecret-1-dev \
+            libssl-dev \
+            pkg-config
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Cache bundled WASM runtimes
+        uses: actions/cache@v4
+        with:
+          path: |
+            src-tauri/resources/runtimes
+            frontend/runner-vendor
+          key: safegrade-runtimes-${{ hashFiles('scripts/fetch-bundled-runtimes.mjs') }}
+
+      - name: Fetch & verify bundled WASM runtimes (SHA-256)
+        run: npm run fetch:runtimes
+
+      - name: Cache cloudflared sidecar (Linux x64)
+        uses: actions/cache@v4
+        with:
+          path: src-tauri/binaries
+          key: safegrade-cloudflared-linux-${{ hashFiles('scripts/fetch-cloudflared.mjs') }}
+
+      - name: Fetch & verify cloudflared sidecar (SHA-256)
+        run: npm run fetch:cloudflared
+
+      - name: Typecheck & build frontend bundles
+        run: |
+          npm run typecheck
+          npm run build:all
+
+      - name: Verify zero sourcemaps in dist
+        run: |
+          if find dist -name "*.map" | grep -q .; then
+            echo "Errore: trovati file .map in dist/"
+            exit 1
+          fi
+
+      - name: Run Rust unit & integration tests on Linux (release profile)
+        working-directory: src-tauri
+        run: cargo test --release
+
+      - name: Build Linux AppImage and deb packages
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          test -x "src-tauri/binaries/cloudflared-x86_64-unknown-linux-gnu"
+          npx tauri build --bundles deb,appimage
+
+      - name: Stage Linux release artifacts
+        run: |
+          mkdir -p release-assets
+          cp src-tauri/target/release/bundle/deb/*.deb release-assets/
+          cp src-tauri/target/release/bundle/appimage/*.AppImage release-assets/
+          if ls src-tauri/target/release/bundle/appimage/*.AppImage.sig >/dev/null 2>&1; then
+            cp src-tauri/target/release/bundle/appimage/*.AppImage.sig release-assets/
+          fi
+          ls -lh release-assets
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: safegrade-linux
+          path: release-assets/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release + SLSA Attestations
+    needs: [build-windows, build-macos, build-linux]
+    if: |
+      always() &&
+      (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped') &&
+      (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') &&
+      (needs.build-linux.result == 'success' || needs.build-linux.result == 'skipped') &&
+      (needs.build-windows.result == 'success' || needs.build-macos.result == 'success' || needs.build-linux.result == 'success') &&
+      inputs.release_tag != ''
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-release
+          merge-multiple: true
+
+      - name: Generate latest.json updater manifest (if Ed25519 signatures present)
+        env:
+          TAG_NAME: ${{ inputs.release_tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const dir = "dist-release";
+            const files = fs.readdirSync(dir);
+            const tag = process.env.TAG_NAME;
+            const version = tag.replace(/^v/, "");
+            const base = `https://github.com/${process.env.REPO}/releases/download/${tag}`;
+            const platforms = {};
+
+            const macTar = files.find((f) => f.endsWith("_universal.app.tar.gz"));
+            const macSig = macTar && files.includes(macTar + ".sig") ? fs.readFileSync(path.join(dir, macTar + ".sig"), "utf8").trim() : null;
+            if (macTar && macSig) {
+              platforms["darwin-aarch64"] = { signature: macSig, url: `${base}/${macTar}` };
+              platforms["darwin-x86_64"] = { signature: macSig, url: `${base}/${macTar}` };
+            }
+
+            const winExe = files.find((f) => f.endsWith("-setup.exe"));
+            const winSig = winExe && files.includes(winExe + ".sig") ? fs.readFileSync(path.join(dir, winExe + ".sig"), "utf8").trim() : null;
+            if (winExe && winSig) {
+              platforms["windows-x86_64"] = { signature: winSig, url: `${base}/${winExe}` };
+            }
+
+            const linApp = files.find((f) => f.endsWith(".AppImage"));
+            const linSig = linApp && files.includes(linApp + ".sig") ? fs.readFileSync(path.join(dir, linApp + ".sig"), "utf8").trim() : null;
+            if (linApp && linSig) {
+              platforms["linux-x86_64"] = { signature: linSig, url: `${base}/${linApp}` };
+            }
+
+            if (Object.keys(platforms).length > 0) {
+              const manifest = {
+                version,
+                notes: `SafeGrade ${tag} — consulta CHANGELOG.md per tutti i dettagli.`,
+                pub_date: new Date().toISOString(),
+                platforms,
+              };
+              fs.writeFileSync(path.join(dir, "latest.json"), JSON.stringify(manifest, null, 2) + "\n");
+              console.log("Generato latest.json per:", Object.keys(platforms).join(", "));
+            } else {
+              console.log("Nessuna firma .sig presente: latest.json saltato.");
+            }
+          '
+
+      - name: Generate SHA-256 checksums
+        working-directory: dist-release
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Generate SLSA Build Provenance Attestations (free on public repos)
+        continue-on-error: true
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist-release/*.dmg
+            dist-release/*.exe
+            dist-release/*.AppImage
+            dist-release/*.deb
+            dist-release/*.app.tar.gz
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ inputs.release_tag }}
+        run: |
+          if gh release view "${TAG_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG_NAME}" dist-release/* --clobber --repo "${GITHUB_REPOSITORY}"
+          else
+            gh release create "${TAG_NAME}" dist-release/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "SafeGrade ${TAG_NAME}" \
+              --notes "Build automatica SafeGrade ${TAG_NAME} per macOS (Universal Apple Silicon + Intel), Windows (x64 NSIS senza diritti admin) e Linux (x64 AppImage + deb). Verifica integrità con SHA256SUMS.txt e GitHub Build Provenance Attestations."
+          fi

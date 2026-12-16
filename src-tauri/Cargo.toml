@@ -1,0 +1,57 @@
+[package]
+name = "safegrade"
+version = "0.3.5"
+description = "SafeGrade — Gestione verifiche scolastiche in laboratorio"
+authors = ["SafeGrade"]
+license = "GPL-3.0-only"
+edition = "2021"
+
+[lib]
+name = "safegrade_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process"] }
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", features = ["serde"] }
+thiserror = "2"
+rand = "0.8"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+flate2 = "1"
+brotli = "7"
+tar = "0.4"
+quick-xml = "0.37"
+axum = { version = "0.8", features = ["json"] }
+tower-http = { version = "0.6", features = ["compression-gzip"] }
+rust-embed = "8"
+mime_guess = "2"
+sha2 = "0.10"
+hmac = "0.12"
+subtle = "2"
+hex = "0.4"
+base64 = "0.22"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+if-addrs = "0.13"
+tokio-util = "0.7"
+rust_xlsxwriter = "0.80"
+docx-rs = "0.4.22"
+pdf-extract = "0.12.1"
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+url = "2"
+tokio-tungstenite = { version = "0.26", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
+futures-util = "0.3"
+
+[dev-dependencies]
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"

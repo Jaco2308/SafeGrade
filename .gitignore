@@ -1,0 +1,38 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+.vite/
+src-tauri/target/
+src-tauri/gen/schemas/
+src-tauri/resources/runtimes/
+src-tauri/binaries/
+frontend/runner-vendor/
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+*.log
+
+# Local Hallmark state
+.hallmark/salt
+
+# Sensitive local runtime data (NEVER commit student or exam session data)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.seb
+*.consegna
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.sig
+*.minisig
+latest.json

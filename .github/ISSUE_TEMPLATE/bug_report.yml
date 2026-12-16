@@ -1,0 +1,44 @@
+name: Segnala un bug
+description: Segnala un malfunzionamento di SafeGrade (app docente o client SEB)
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Grazie per la segnalazione! **Non allegare mai dati reali degli studenti, PIN, file `.db`, `.seb` o `.consegna`.**
+  - type: input
+    id: version
+    attributes:
+      label: Versione di SafeGrade
+      placeholder: "es. v0.4.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Sistema Operativo Docente
+      options:
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Windows 10/11 (x64)
+        - Linux (AppImage / deb)
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Descrizione del problema
+      description: Cosa è successo e cosa ti aspettavi?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Passaggi per riprodurlo
+      placeholder: |
+        1. Apri la scheda...
+        2. Avvia...
+        3. Osserva l'errore...
+    validations:
+      required: true

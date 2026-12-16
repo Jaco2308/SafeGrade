@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Segnala una vulnerabilità di sicurezza (privato)
+    url: https://github.com/Jaco2308/SafeGrade/security/advisories/new
+    about: Non aprire issue pubbliche per problemi di sicurezza. Usa la segnalazione privata dedicata.

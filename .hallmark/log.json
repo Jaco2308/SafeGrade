@@ -1,0 +1,14 @@
+[
+ {
+  "mode": "build",
+  "scope": "app",
+  "shape": "app screen",
+  "genre": "modern-minimal",
+  "theme": "console",
+  "axes": "dark/grotesk-sans/chromatic-amber",
+  "nav": "top bar",
+  "signature": "live exam and grading ledger",
+  "prompt": "SafeGrade macOS desktop app for school lab exams",
+  "date": "2026-12-11"
+ }
+]
