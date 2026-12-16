@@ -1,0 +1,581 @@
+name: Build C POSIX Runtime Pack (v86 + Linux + musl + tcc)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Tag Release GitHub per il runtime (es. runtime-c-posix-v1)"
+        required: true
+        default: "runtime-c-posix-v1"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    name: Build, Test Live on v86 & Publish safegrade-c-posix-v1.tgz
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      LINUX_VERSION: "6.6.165"
+      V86_VERSION: "0.5.494"
+      V86_TGZ_SHA256: "dca62ce13eed80cb3733251103c3770d3ef6e778bdff73cde429b885efef95d4"
+      V86_BIOS_COMMIT: "3d290f2fcdde31e41a70374fc87fc6ba19bc6849"
+      SEABIOS_SHA256: "73e3f359102e3a9982c35fce98eb7cd08f18303ac7f1ba6ebfbe6cdc1c244d98"
+      VGABIOS_SHA256: "a4bc0d80cc3ca028c73dafa8fee396b8d054ce87ebd8abfbd31b06b437607880"
+      TINYCC_COMMIT: "6b8bc7fc03fc49d4bbf85bf675b17a3eba4ff634"
+    steps:
+      - name: Install kernel build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison build-essential cpio flex gcc-multilib libc6-dev-i386 \
+            libelf-dev libssl-dev xz-utils curl
+
+      - name: Setup Node.js 22 (for live v86 verification)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Fetch & verify v86 WASM + BIOS assets (SHA-256)
+        run: |
+          mkdir -p work/v86 work/pack
+          curl -fsSL "https://registry.npmjs.org/v86/-/v86-${V86_VERSION}.tgz" -o work/v86/v86.tgz
+          echo "${V86_TGZ_SHA256}  work/v86/v86.tgz" | sha256sum -c -
+          tar -xzf work/v86/v86.tgz -C work/v86
+          cp work/v86/package/build/v86.wasm work/pack/v86.wasm
+
+          curl -fsSL "https://raw.githubusercontent.com/copy/v86/${V86_BIOS_COMMIT}/bios/seabios.bin" -o work/pack/seabios.bin
+          echo "${SEABIOS_SHA256}  work/pack/seabios.bin" | sha256sum -c -
+
+          curl -fsSL "https://raw.githubusercontent.com/copy/v86/${V86_BIOS_COMMIT}/bios/vgabios.bin" -o work/pack/vgabios.bin
+          echo "${VGABIOS_SHA256}  work/pack/vgabios.bin" | sha256sum -c -
+          ls -lh work/pack
+
+      - name: Build minimal hardened i386 Linux bzImage (no network, 4 UARTs, SYSVIPC/POSIX)
+        run: |
+          mkdir -p work/kernel
+          curl -fsSL "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${LINUX_VERSION}.tar.xz" -o work/kernel/linux.tar.xz
+          tar -xJf work/kernel/linux.tar.xz -C work/kernel
+          cd "work/kernel/linux-${LINUX_VERSION}"
+          make ARCH=i386 allnoconfig
+
+          cat <<'KCFG' > safegrade.config
+          CONFIG_32BIT=y
+          CONFIG_M686=y
+          CONFIG_NOHIGHMEM=y
+          CONFIG_MULTIUSER=y
+          CONFIG_PRINTK=y
+          CONFIG_BUG=y
+          CONFIG_ELF_CORE=n
+          CONFIG_FUTEX=y
+          CONFIG_EPOLL=y
+          CONFIG_SIGNALFD=y
+          CONFIG_TIMERFD=y
+          CONFIG_EVENTFD=y
+          CONFIG_AIO=y
+          CONFIG_POSIX_TIMERS=y
+          CONFIG_SYSVIPC=y
+          CONFIG_POSIX_MQUEUE=y
+          CONFIG_SHMEM=y
+          CONFIG_TMPFS=y
+          CONFIG_TMPFS_POSIX_ACL=y
+          CONFIG_BLK_DEV_INITRD=y
+          CONFIG_RD_GZIP=y
+          CONFIG_KERNEL_GZIP=y
+          CONFIG_BINFMT_ELF=y
+          CONFIG_BINFMT_SCRIPT=y
+          CONFIG_PROC_FS=y
+          CONFIG_SYSFS=y
+          CONFIG_DEVTMPFS=y
+          CONFIG_DEVTMPFS_MOUNT=y
+          CONFIG_TTY=y
+          CONFIG_UNIX98_PTYS=y
+          CONFIG_SERIAL_8250=y
+          CONFIG_SERIAL_8250_CONSOLE=y
+          CONFIG_SERIAL_8250_NR_UARTS=4
+          CONFIG_SERIAL_8250_RUNTIME_UARTS=4
+          CONFIG_NET=y
+          CONFIG_UNIX=y
+          # CONFIG_INET is not set
+          # CONFIG_PACKET is not set
+          # CONFIG_MODULES is not set
+          # CONFIG_BLOCK is not set
+          # CONFIG_PCI is not set
+          # CONFIG_USB_SUPPORT is not set
+          # CONFIG_SOUND is not set
+          # CONFIG_INPUT is not set
+          # CONFIG_HID is not set
+          # CONFIG_DRM is not set
+          # CONFIG_FB is not set
+          KCFG
+
+          scripts/kconfig/merge_config.sh -m .config safegrade.config
+          make ARCH=i386 olddefconfig
+          grep -q "^# CONFIG_INET is not set" .config
+          make ARCH=i386 -j"$(nproc)" bzImage
+          cp arch/x86/boot/bzImage "$GITHUB_WORKSPACE/work/pack/bzImage"
+          ls -lh "$GITHUB_WORKSPACE/work/pack/bzImage"
+
+      - name: Build Alpine i386 initramfs (BusyBox + musl + TinyCC + hardened sg-exec)
+        run: |
+          mkdir -p work/rootfs-build
+          cat <<'BUILD_SH' > work/rootfs-build/build.sh
+          #!/bin/sh
+          set -eu
+          apk add --no-cache build-base musl-dev linux-headers git cpio
+
+          git clone https://github.com/TinyCC/tinycc.git /src/tinycc
+          cd /src/tinycc
+          git checkout "${TINYCC_COMMIT}"
+          ./configure --config-musl --prefix=/usr --crtprefix=/usr/lib --libpaths=/usr/lib --sysincludepaths=/usr/include:/usr/lib/tcc/include
+          make -j"$(nproc)"
+          make DESTDIR=/tcc-out install
+
+          R=/rootfs
+          mkdir -p "$R/bin" "$R/lib" "$R/usr/bin" "$R/usr/lib/tcc" "$R/usr/include" "$R/etc" "$R/opt" "$R/dev" "$R/proc" "$R/sys" "$R/tmp"
+
+          cp /bin/busybox "$R/bin/busybox"
+          chmod 755 "$R/bin/busybox"
+          for cmd in sh ash mkdir rm cat base64 timeout stty chmod chown mount setsid kill sleep tr dd head tail wc env echo printf true false id ps ls cp mv; do
+            ln -sf busybox "$R/bin/$cmd"
+          done
+
+          cp /lib/ld-musl-i386.so.1 "$R/lib/ld-musl-i386.so.1"
+          ln -sf ld-musl-i386.so.1 "$R/lib/libc.musl-i386.so.1"
+
+          cp /tcc-out/usr/bin/tcc "$R/usr/bin/tcc"
+          cp -a /tcc-out/usr/lib/tcc/. "$R/usr/lib/tcc/"
+          for f in crt1.o crti.o crtn.o Scrt1.o rcrt1.o libc.a libm.a libpthread.a librt.a libdl.a; do
+            if [ -f "/usr/lib/$f" ]; then
+              cp "/usr/lib/$f" "$R/usr/lib/$f"
+            fi
+          done
+          cp -a /usr/include/. "$R/usr/include/"
+          rm -rf "$R/usr/include/c++" "$R/usr/include/fortify" "$R/usr/include/linux/netfilter"* "$R/usr/include/linux/bpf"*
+
+          # Unbuffered stdout constructor linked with student C programs
+          cat <<'UNBUF' > "$R/opt/sg_unbuf.c"
+          #include <stdio.h>
+          __attribute__((constructor))
+          static void __safegrade_unbuffer_stdout(void) {
+              setvbuf(stdout, (char *)0, _IONBF, 0);
+          }
+          UNBUF
+
+          # Minimal hardened privilege-dropping & rlimit launcher (`I33`)
+          cat <<'EXEC_C' > /tmp/sg_exec.c
+          #include <errno.h>
+          #include <signal.h>
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <sys/resource.h>
+          #include <termios.h>
+          #include <unistd.h>
+
+          static void set_lim(int res, rlim_t val) {
+              struct rlimit r;
+              r.rlim_cur = val;
+              r.rlim_max = val;
+              setrlimit(res, &r);
+          }
+
+          int main(int argc, char **argv) {
+              if (argc < 2) return 2;
+              setsid();
+              tcflush(0, TCIFLUSH);
+              set_lim(RLIMIT_NPROC, 32);
+              set_lim(RLIMIT_AS, 64UL * 1024UL * 1024UL);
+              set_lim(RLIMIT_FSIZE, 1024UL * 1024UL);
+              set_lim(RLIMIT_CORE, 0);
+              set_lim(RLIMIT_NOFILE, 64);
+              if (setgid(65534) != 0 || setuid(65534) != 0) {
+                  perror("setuid");
+                  return 126;
+              }
+              if (chdir("/tmp/work") != 0) {
+                  perror("chdir");
+                  return 126;
+              }
+              execv(argv[1], &argv[1]);
+              perror("execv");
+              return 127;
+          }
+          EXEC_C
+          gcc -O2 -Wall -o "$R/usr/bin/sg-exec" /tmp/sg_exec.c
+
+          # Atomic reaper for any processes left behind by uid 65534 (including fork-bomb remnants)
+          cat <<'REAP_C' > /tmp/sg_reap.c
+          #include <signal.h>
+          #include <unistd.h>
+          int main(void) {
+              if (setgid(65534) == 0 && setuid(65534) == 0) {
+                  kill(-1, SIGKILL);
+              }
+              return 0;
+          }
+          REAP_C
+          gcc -O2 -Wall -o "$R/usr/bin/sg-reap" /tmp/sg_reap.c
+
+          cat <<'PASSWD' > "$R/etc/passwd"
+          root:x:0:0:root:/root:/bin/sh
+          nobody:x:65534:65534:nobody:/tmp/work:/bin/sh
+          PASSWD
+          cat <<'GROUP' > "$R/etc/group"
+          root:x:0:
+          nobody:x:65534:
+          GROUP
+
+          cat <<'INIT_SH' > "$R/init"
+          #!/bin/sh
+          export PATH=/usr/bin:/bin
+          mount -t proc proc /proc
+          mount -t sysfs sysfs /sys
+          mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+          mkdir -p /dev/shm /tmp
+          mount -t tmpfs -o size=24m,mode=1777 tmpfs /tmp
+          mount -t tmpfs -o size=8m,mode=1777 tmpfs /dev/shm
+
+          chmod 600 /dev/ttyS0
+          chmod 666 /dev/ttyS1 /dev/ttyS2
+          stty -F /dev/ttyS0 115200 sane -echo icrnl -onlcr 2>/dev/null || true
+          stty -F /dev/ttyS1 115200 sane -echo icrnl -onlcr 2>/dev/null || true
+          stty -F /dev/ttyS2 115200 raw -echo -onlcr 2>/dev/null || true
+
+          exec 3<>/dev/ttyS0
+          printf 'SG_READY\n' >&3
+
+          while IFS= read -r hdr <&3; do
+            hdr=$(printf '%s' "$hdr" | tr -d '\r')
+            case "$hdr" in
+              RUN\ *)
+                nonce=${hdr#RUN }
+                rm -rf /tmp/work
+                mkdir -p /tmp/work
+                chmod 777 /tmp/work
+                : > /tmp/work/src.b64
+                while IFS= read -r b64line <&3; do
+                  b64line=$(printf '%s' "$b64line" | tr -d '\r')
+                  if [ "$b64line" = "END $nonce" ]; then
+                    break
+                  fi
+                  printf '%s' "$b64line" >> /tmp/work/src.b64
+                done
+                if ! base64 -d /tmp/work/src.b64 > /tmp/work/main.c 2>/dev/null; then
+                  printf 'Errore decodifica sorgente C.\n' > /dev/ttyS2
+                  printf 'SG_EXIT %s 1\n' "$nonce" >&3
+                  continue
+                fi
+                rm -f /tmp/work/src.b64
+                chmod 644 /tmp/work/main.c
+                if ! tcc -Wall -o /tmp/work/prog /tmp/work/main.c /opt/sg_unbuf.c -lm -lpthread 2>/tmp/work/cc.err; then
+                  cat /tmp/work/cc.err > /dev/ttyS2
+                  printf 'SG_EXIT %s 1\n' "$nonce" >&3
+                  continue
+                fi
+                if [ -s /tmp/work/cc.err ]; then
+                  cat /tmp/work/cc.err > /dev/ttyS2
+                fi
+                chmod 755 /tmp/work/prog
+                stty -F /dev/ttyS1 115200 sane -echo icrnl -onlcr 2>/dev/null || true
+                printf 'SG_RUNNING %s\n' "$nonce" >&3
+                timeout -k 1 15 /usr/bin/sg-exec /tmp/work/prog </dev/ttyS1 >/dev/ttyS1 2>/dev/ttyS2
+                rc=$?
+                /usr/bin/sg-reap 2>/dev/null || true
+                rm -rf /tmp/work
+                printf 'SG_EXIT %s %s\n' "$nonce" "$rc" >&3
+                ;;
+            esac
+          done
+          INIT_SH
+          chmod 755 "$R/init"
+
+          cd "$R"
+          find . | sort | cpio -o -H newc --owner=0:0 2>/dev/null | gzip -9 > /out/initramfs.cpio.gz
+          ls -lh /out/initramfs.cpio.gz
+          BUILD_SH
+          chmod +x work/rootfs-build/build.sh
+
+          docker run --rm --platform linux/386 \
+            -e TINYCC_COMMIT="${TINYCC_COMMIT}" \
+            -v "$GITHUB_WORKSPACE/work/rootfs-build/build.sh:/build.sh:ro" \
+            -v "$GITHUB_WORKSPACE/work/pack:/out" \
+            alpine:3.21 /bin/sh /build.sh
+
+      - name: Live End-to-End Verification on v86 (fork, pipe, scanf prompt, pthread, fork-bomb, no-net)
+        run: |
+          cat <<'TEST_MJS' > work/test_v86.mjs
+          import fs from "node:fs";
+          import path from "node:path";
+          import { V86 } from "./v86/package/build/libv86.mjs";
+
+          const packDir = path.resolve("work/pack");
+          const readBuf = (name) => {
+            const b = fs.readFileSync(path.join(packDir, name));
+            return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+          };
+
+          const v86Wasm = fs.readFileSync(path.join(packDir, "v86.wasm"));
+          const emulator = new V86({
+            wasm_fn: async (imports) => {
+              const { instance } = await WebAssembly.instantiate(v86Wasm, imports);
+              return instance.exports;
+            },
+            memory_size: 64 * 1024 * 1024,
+            vga_memory_size: 2 * 1024 * 1024,
+            bios: { buffer: readBuf("seabios.bin") },
+            vga_bios: { buffer: readBuf("vgabios.bin") },
+            bzimage: { buffer: readBuf("bzImage") },
+            initrd: { buffer: readBuf("initramfs.cpio.gz") },
+            cmdline: "console=ttyS0 quiet loglevel=0 init=/init",
+            uart1: true,
+            uart2: true,
+            autostart: true,
+            disable_keyboard: true,
+            disable_mouse: true,
+            disable_speaker: true,
+          });
+
+          const enc = new TextEncoder();
+          const dec0 = new TextDecoder();
+          const dec1 = new TextDecoder();
+          const dec2 = new TextDecoder();
+
+          let ctrlLine = "";
+          let booted = false;
+          let onBoot = null;
+          let activeRun = null;
+
+          emulator.add_listener("serial0-output-byte", (byte) => {
+            const ch = dec0.decode(new Uint8Array([byte]), { stream: true });
+            ctrlLine += ch;
+            let nl;
+            while ((nl = ctrlLine.indexOf("\n")) >= 0) {
+              const line = ctrlLine.slice(0, nl).replace(/\r$/, "");
+              ctrlLine = ctrlLine.slice(nl + 1);
+              if (line === "SG_READY") {
+                booted = true;
+                onBoot?.();
+              } else if (activeRun && line === `SG_RUNNING ${activeRun.nonce}`) {
+                activeRun.onRunning?.();
+              } else if (activeRun && line.startsWith(`SG_EXIT ${activeRun.nonce} `)) {
+                const code = parseInt(line.slice(`SG_EXIT ${activeRun.nonce} `.length), 10);
+                const done = activeRun.resolve;
+                const res = { exitCode: code, stdout: activeRun.stdout, stderr: activeRun.stderr };
+                activeRun = null;
+                setTimeout(() => done(res), 60);
+              }
+            }
+          });
+
+          emulator.add_listener("serial1-output-byte", (byte) => {
+            const ch = dec1.decode(new Uint8Array([byte]), { stream: true });
+            if (activeRun) {
+              activeRun.stdout += ch;
+              activeRun.onStdout?.(ch);
+            }
+          });
+
+          emulator.add_listener("serial2-output-byte", (byte) => {
+            const ch = dec2.decode(new Uint8Array([byte]), { stream: true });
+            if (activeRun) activeRun.stderr += ch;
+          });
+
+          await new Promise((resolve, reject) => {
+            if (booted) return resolve();
+            const t = setTimeout(() => reject(new Error("VM boot timeout (45s)")), 45000);
+            onBoot = () => { clearTimeout(t); resolve(); };
+          });
+          console.log("✓ Linux micro-VM booted (SG_READY)");
+
+          async function runC(nonce, code, hooks = {}) {
+            return new Promise((resolve, reject) => {
+              const t = setTimeout(() => reject(new Error(`Timeout on ${nonce}`)), 30000);
+              activeRun = {
+                nonce,
+                stdout: "",
+                stderr: "",
+                onRunning: hooks.onRunning,
+                onStdout: hooks.onStdout,
+                resolve: (res) => { clearTimeout(t); resolve(res); },
+              };
+              const b64 = Buffer.from(code, "utf8").toString("base64");
+              emulator.serial_send_bytes(0, enc.encode(`RUN ${nonce}\n`));
+              for (let i = 0; i < b64.length; i += 200) {
+                emulator.serial_send_bytes(0, enc.encode(b64.slice(i, i + 200) + "\n"));
+              }
+              emulator.serial_send_bytes(0, enc.encode(`END ${nonce}\n`));
+            });
+          }
+
+          // 1. fork + getpid + getppid + wait
+          const r1 = await runC("t1", `
+          #include <stdio.h>
+          #include <unistd.h>
+          #include <sys/wait.h>
+          int main(void) {
+            pid_t p = fork();
+            if (p == 0) {
+              printf("CHILD pid=%d ppid=%d\\n", (int)getpid(), (int)getppid());
+              return 0;
+            }
+            wait(NULL);
+            printf("PARENT pid=%d child=%d\\n", (int)getpid(), (int)p);
+            return 0;
+          }`);
+          console.log("T1 fork:", r1);
+          if (r1.exitCode !== 0 || !r1.stdout.includes("CHILD pid=") || !r1.stdout.includes("PARENT pid=")) {
+            throw new Error("T1 fork failed");
+          }
+
+          // 2. pipe IPC
+          const r2 = await runC("t2", `
+          #include <stdio.h>
+          #include <string.h>
+          #include <unistd.h>
+          #include <sys/wait.h>
+          int main(void) {
+            int fd[2];
+            pipe(fd);
+            if (fork() == 0) {
+              close(fd[0]);
+              const char *msg = "ciao-pipe";
+              write(fd[1], msg, strlen(msg));
+              close(fd[1]);
+              return 0;
+            }
+            close(fd[1]);
+            char buf[32] = {0};
+            read(fd[0], buf, sizeof(buf) - 1);
+            close(fd[0]);
+            wait(NULL);
+            printf("GOT=%s\\n", buf);
+            return 0;
+          }`);
+          console.log("T2 pipe:", r2);
+          if (r2.exitCode !== 0 || !r2.stdout.includes("GOT=ciao-pipe")) {
+            throw new Error("T2 pipe failed");
+          }
+
+          // 3. Unbuffered prompt without \n before scanf
+          let sawPromptBeforeInput = false;
+          let sentInput = false;
+          const r3 = await runC("t3", `
+          #include <stdio.h>
+          int main(void) {
+            int n = 0;
+            printf("Inserisci: ");
+            scanf("%d", &n);
+            printf("VAL=%d\\n", n * 2);
+            return 0;
+          }`, {
+            onStdout: () => {
+              if (!sentInput && activeRun?.stdout.includes("Inserisci: ")) {
+                sawPromptBeforeInput = true;
+                sentInput = true;
+                emulator.serial_send_bytes(1, enc.encode("21\n"));
+              }
+            },
+          });
+          console.log("T3 prompt+scanf:", r3, "sawPromptBeforeInput:", sawPromptBeforeInput);
+          if (!sawPromptBeforeInput || r3.exitCode !== 0 || !r3.stdout.includes("VAL=42")) {
+            throw new Error("T3 prompt+scanf failed");
+          }
+
+          // 4. pthread
+          const r4 = await runC("t4", `
+          #include <stdio.h>
+          #include <pthread.h>
+          void *worker(void *arg) {
+            *(int *)arg = 99;
+            return NULL;
+          }
+          int main(void) {
+            pthread_t th;
+            int val = 0;
+            pthread_create(&th, NULL, worker, &val);
+            pthread_join(th, NULL);
+            printf("TH=%d\\n", val);
+            return 0;
+          }`);
+          console.log("T4 pthread:", r4);
+          if (r4.exitCode !== 0 || !r4.stdout.includes("TH=99")) {
+            throw new Error("T4 pthread failed");
+          }
+
+          // 5. Network disabled (CONFIG_INET=n -> AF_INET fails!)
+          const r5 = await runC("t5", `
+          #include <stdio.h>
+          #include <sys/socket.h>
+          int main(void) {
+            int s = socket(AF_INET, SOCK_STREAM, 0);
+            printf("SOCK=%d\\n", s);
+            return 0;
+          }`);
+          console.log("T5 no-inet:", r5);
+          if (r5.exitCode !== 0 || !r5.stdout.includes("SOCK=-1")) {
+            throw new Error("T5 no-inet failed");
+          }
+
+          // 6. Anti-fork-bomb (`I33`: ulimit -u 32 + timeout + sg-reap) + recovery
+          const r6 = await runC("t6", `
+          #include <unistd.h>
+          int main(void) {
+            int fails = 0;
+            for (int i = 0; i < 64; i++) {
+              pid_t p = fork();
+              if (p < 0) { fails++; break; }
+              if (p == 0) { sleep(30); _exit(0); }
+            }
+            return fails > 0 ? 42 : 0;
+          }`);
+          console.log("T6 fork-bomb capped:", r6);
+          if (r6.exitCode !== 42) {
+            throw new Error("T6 fork-bomb was NOT capped by RLIMIT_NPROC=32!");
+          }
+
+          // 7. VM immediately recovers after fork-bomb cleanup
+          const r7 = await runC("t7", `
+          #include <stdio.h>
+          int main(void) { printf("ALIVE\\n"); return 0; }`);
+          console.log("T7 post-fork-bomb recovery:", r7);
+          if (r7.exitCode !== 0 || !r7.stdout.includes("ALIVE")) {
+            throw new Error("T7 recovery failed");
+          }
+
+          console.log("ALL 7 LIVE C POSIX V86 TESTS PASSED!");
+          emulator.stop();
+          process.exit(0);
+          TEST_MJS
+          node work/test_v86.mjs
+
+      - name: Package deterministic safegrade-c-posix-v1.tgz & compute SHA-256
+        run: |
+          mkdir -p release-pack/package
+          cp work/pack/v86.wasm work/pack/seabios.bin work/pack/vgabios.bin work/pack/bzImage work/pack/initramfs.cpio.gz release-pack/package/
+          tar --sort=name --mtime='UTC 2026-01-01' --owner=0 --group=0 --numeric-owner -czf safegrade-c-posix-v1.tgz -C release-pack package
+          sha256sum safegrade-c-posix-v1.tgz | tee safegrade-c-posix-v1.tgz.sha256
+          ls -lh safegrade-c-posix-v1.tgz
+
+      - name: Generate SLSA Build Provenance Attestation
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: safegrade-c-posix-v1.tgz
+
+      - name: Publish runtime-c-posix-v1 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ inputs.release_tag }}
+        run: |
+          if gh release view "${TAG_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG_NAME}" safegrade-c-posix-v1.tgz safegrade-c-posix-v1.tgz.sha256 --clobber --repo "${GITHUB_REPOSITORY}"
+          else
+            gh release create "${TAG_NAME}" safegrade-c-posix-v1.tgz safegrade-c-posix-v1.tgz.sha256 \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "SafeGrade C POSIX Runtime (${TAG_NAME})" \
+              --notes "Pacchetto runtime opzionale client-side C POSIX / Processi (v86 + Linux 6.6.165 no-net + BusyBox + musl + TinyCC) verificato con 7 test live (fork, pipe, scanf, pthread, no-inet, anti-fork-bomb RLIMIT_NPROC=32, recovery) e SLSA Build Provenance."
+          fi
