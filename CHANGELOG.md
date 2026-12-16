@@ -2,13 +2,16 @@
 
 All notable changes to **SafeGrade** are documented in this file.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-16
 
 ### Added
-- Public open-source release infrastructure (`SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, Dependabot, multi-OS CI workflow).
+- Public open-source release infrastructure (`SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, grouped Dependabot, multi-OS CI workflow).
 - Linux x64 builds (`.AppImage` and `.deb`) and macOS Universal builds (`arm64` + `x86_64`).
-- Optional 1-click **C POSIX (Processi)** 9th language pack (`fork`/`wait`/`pipe`/`getpid`/`pthread` in client-side WebAssembly Linux micro-VM with anti-fork-bomb `I33`).
-- Free Ed25519-signed in-app auto-updater (`tauri-plugin-updater`, `I34`) and GitHub SLSA Build Provenance Attestations.
+- Optional 1-click **C POSIX (Processi)** 9th language pack (`fork`/`wait`/`pipe`/`getpid`/`pthread` in offline client-side WebAssembly i386 Linux 6.6 micro-VM with zero network, 3-UART isolation, and anti-fork-bomb limits `I33`) + symmetric 3×3 compiler grid in Live Session.
+- Free Ed25519-signed in-app auto-updater (`tauri-plugin-updater` + `tauri-plugin-process`, blocked during active live sessions `I34`) and GitHub SLSA Build Provenance Attestations.
+
+### Security
+- Upgraded `zip` (`2.x` → `9.x`) and `rust_xlsxwriter` (`0.80` → `0.106`) to remediate Dependabot `zip` advisories.
 
 ## [0.3.5] - 2026-12-16
 

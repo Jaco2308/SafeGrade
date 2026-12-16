@@ -193,6 +193,46 @@ pub const RUNTIME_PACK_SPECS: &[RuntimePackSpec] = &[
             },
         ],
     },
+    RuntimePackSpec {
+        id: RuntimePackId::CPosix,
+        label: "C POSIX / Processi (v86 Linux + musl + TinyCC)",
+        version: "1.0.0",
+        bundled: false,
+        download_url: Some(
+            "https://github.com/Jaco2308/SafeGrade/releases/download/runtime-c-posix-v1/safegrade-c-posix-v1.tgz",
+        ),
+        download_sha256: Some(
+            "d173e88bf8ce968ff4c883dafed56b3ebc1874898c02b23c00b3c130bfe4d8cf",
+        ),
+        estimated_compressed_bytes: 8_307_423,
+        assets: &[
+            RuntimeAssetSpec {
+                relative_path: "v86.wasm",
+                content_type: "application/wasm",
+                tar_source_path: Some("package/v86.wasm"),
+            },
+            RuntimeAssetSpec {
+                relative_path: "seabios.bin",
+                content_type: "application/octet-stream",
+                tar_source_path: Some("package/seabios.bin"),
+            },
+            RuntimeAssetSpec {
+                relative_path: "vgabios.bin",
+                content_type: "application/octet-stream",
+                tar_source_path: Some("package/vgabios.bin"),
+            },
+            RuntimeAssetSpec {
+                relative_path: "bzImage",
+                content_type: "application/octet-stream",
+                tar_source_path: Some("package/bzImage"),
+            },
+            RuntimeAssetSpec {
+                relative_path: "initramfs.cpio.gz",
+                content_type: "application/gzip",
+                tar_source_path: Some("package/initramfs.cpio.gz"),
+            },
+        ],
+    },
 ];
 
 /// Explicit runtime storage roots injected at startup (no ambient or `debug_assertions` fallbacks).
@@ -865,5 +905,49 @@ mod tests {
         assert!(remove_runtime_pack(&dirs, RuntimePackId::Python).is_err());
         remove_runtime_pack(&dirs, RuntimePackId::Java).unwrap();
         assert!(!dirs.user_runtimes_dir.join("java").exists());
+    }
+
+    #[test]
+    fn test_all_optional_packs_have_pinned_https_url_and_real_sha256() {
+        for spec in RUNTIME_PACK_SPECS {
+            if spec.bundled {
+                continue;
+            }
+            let raw_url = spec
+                .download_url
+                .expect("optional pack must declare download_url");
+            let parsed = reqwest::Url::parse(raw_url).expect("valid download_url");
+            assert!(
+                is_allowed_download_url(&parsed),
+                "pack {} download URL not in allowlist: {}",
+                spec.id.as_str(),
+                raw_url
+            );
+            let sha = spec
+                .download_sha256
+                .expect("optional pack must declare download_sha256");
+            assert_eq!(sha.len(), 64, "pack {} sha256 must be 64 hex chars", spec.id.as_str());
+            assert!(
+                sha.chars().all(|c| c.is_ascii_hexdigit()) && !sha.chars().all(|c| c == '0'),
+                "pack {} sha256 must be a real pinned digest (not placeholder)",
+                spec.id.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn test_c_posix_pack_manifest_and_language_mapping() {
+        use crate::models::CodeLanguage;
+        assert_eq!(CodeLanguage::CPosix.as_str(), "c_posix");
+        assert_eq!(CodeLanguage::from_str("c_posix"), Some(CodeLanguage::CPosix));
+        assert_eq!(RuntimePackId::from_str("c_posix"), Some(RuntimePackId::CPosix));
+        for asset in ["v86.wasm", "seabios.bin", "vgabios.bin", "bzImage", "initramfs.cpio.gz"] {
+            assert!(
+                lookup_allowed_asset(RuntimePackId::CPosix, asset).is_some(),
+                "expected {asset} in c_posix allowlist"
+            );
+        }
+        assert!(lookup_allowed_asset(RuntimePackId::CPosix, "../bzImage").is_none());
+        assert!(lookup_allowed_asset(RuntimePackId::CPosix, "libv86.mjs.map").is_none());
     }
 }

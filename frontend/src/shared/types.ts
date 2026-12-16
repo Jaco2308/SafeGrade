@@ -3,6 +3,7 @@ export type QuestionType = "closed" | "open" | "code";
 export type CodeLanguage =
   | "python"
   | "c"
+  | "c_posix"
   | "cpp"
   | "java"
   | "javascript"
@@ -19,6 +20,7 @@ export const ALL_CODE_LANGUAGES: CodeLanguage[] = [
   "c",
   "cpp",
   "java",
+  "c_posix",
 ];
 
 export type RuntimePackId =
@@ -27,7 +29,8 @@ export type RuntimePackId =
   | "php"
   | "python"
   | "clang"
-  | "java";
+  | "java"
+  | "c_posix";
 
 export interface RuntimePackStatus {
   id: RuntimePackId;
@@ -405,6 +408,7 @@ export const CODE_LANGUAGE_LABELS: Record<CodeLanguage, string> = {
   c: "C",
   cpp: "C++",
   java: "Java",
+  c_posix: "C POSIX (Processi)",
 };
 
 export interface StudentAnswer {

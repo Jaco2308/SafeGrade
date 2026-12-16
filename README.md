@@ -14,7 +14,7 @@ Applicazione desktop open-source (**GNU GPL v3.0**) cross-platform (**macOS Univ
 | **[AGENTS.md](./AGENTS.md)** | Guida operativa completa per agenti AI e sviluppatori: stato attuale, mappa di ogni file, vincoli di design/sicurezza/DB, comandi rapidi e decisioni già prese. |
 | **[CLAUDE.md](./CLAUDE.md)** | Entrypoint rapido per Claude Code (punta ad `AGENTS.md` con gli 8 guardrail critici). |
 | **[ARCHITECTURE.md](./ARCHITECTURE.md)** | Architettura tecnica reale: diagramma componenti, schema SQLite, flussi end-to-end (Authoring AI, Live SEB/Tunnel/Offline `.consegna` v2, Grading, strato cross-platform `platform.rs`). |
-| **[THREAT-MODEL.md](./THREAT-MODEL.md)** | Modello di minaccia e invarianti di sicurezza (`I1–I32`, `G1–G3`) applicati e verificati. |
+| **[THREAT-MODEL.md](./THREAT-MODEL.md)** | Modello di minaccia e invarianti di sicurezza (`I1–I34`, `G1–G3`) applicati e verificati. |
 | **[ai/README.md](./ai/README.md)** | Guida completa motori AI: API Cloud (Portachiavi OS), Ollama 1-clic (`gemma4:e4b` / `gemma4:12b`), Colibrì/LM Studio, CLI sandboxed e pipeline LoRA MLX opzionale. |
 | **[SECURITY.md](./SECURITY.md)** | Politica di sicurezza, segnalazione privata vulnerabilità e garanzie di integrità/supply-chain. |
 | **[CONTRIBUTING.md](./CONTRIBUTING.md)** | Guida per contribuire, prerequisiti di sviluppo macOS/Windows/Linux e gate di verifica. |
@@ -22,20 +22,20 @@ Applicazione desktop open-source (**GNU GPL v3.0**) cross-platform (**macOS Univ
 
 ---
 
-## Funzionalità principali (`v0.3.5`)
+## Funzionalità principali (`v0.4.0`)
 
 - **Classi & PIN:** importazione studenti CSV/testo e PIN personale a 4 cifre per l’autenticazione in SEB.
 - **Editor Verifiche Hybrid B+A, Immagini & Varianti:**
-  - Domande **Chiuse** (tutto-o-niente), **Aperte** e **Codice** (**8 linguaggi** con CodeMirror 6: HTML/CSS, JavaScript, Python, SQL, PHP, **C**, C++, Java), `NumericStepper`, griglia di valutazione, schema SQL / `stdin` di esempio e anteprima studente eseguibile.
+  - Domande **Chiuse** (tutto-o-niente), **Aperte** e **Codice** (**9 linguaggi** con CodeMirror 6: HTML/CSS, JavaScript, Python, SQL, PHP, **C**, C++, Java e **C POSIX (Processi)**), `NumericStepper`, griglia di valutazione, schema SQL / `stdin` di esempio e anteprima studente eseguibile.
   - **Immagini nelle tracce & Codice-Immagine Canvas:** carica, incolla o trascina immagini **PNG / JPEG / WebP** (max 2 MB, zero SVG) nelle tracce, esportate automaticamente anche in `.docx` e `Schede_Feedback.html`; opzione **Mostra codice nei testi come immagine** per disegnare gli snippet teorici su `<canvas>` HiDPI non selezionabile.
   - **Varianti equivalenti (A/B/C…):** aggiungi versioni alternative della stessa domanda con assegnazione casuale bilanciata per studente e punteggio massimo equo in aula, correzione ed export.
   - **Sezioni sequenziali opzionali** (spente di default): consenti di completare e sigillare la parte di teoria prima di sbloccare gli esercizi di codice.
-- **Compilatore 100% client-side, Terminale CLI Real-Time & Mini-Inspector (zero codice studente sul PC docente):**
+- **Compilatore 100% client-side, Micro-VM C POSIX, Terminale CLI Real-Time & Mini-Inspector (zero codice studente sul PC docente):**
   - Esecuzione isolata nel browser dello studente (SEB 3.x) e nella vista **Correzione** (con anteprima HTML/PHP a JS spento di default).
-  - **Terminale CLI interattivo in tempo reale (universale):** su Python, C, C++, Java e JavaScript clicchi **Esegui** e interagisci direttamente nella Console con `stdout`/`stderr` live (anche su prompt senza `\n`, `stdout` unbuffered in C/C++ e `Scanner`/`BufferedReader` streaming in Java) e risposta a `input()` / `prompt()` / `scanf` / `cin` / `Scanner` (senza alcun campo input pre-esecuzione), sia in SEB lato studente (`SharedArrayBuffer` con `COOP/COEP/CORP`) sia nell’app desktop docente e su HTTP LAN.
+  - **Terminale CLI interattivo in tempo reale (universale):** su Python, C, C++, Java, JavaScript e **C POSIX (Processi)** clicchi **Esegui** e interagisci direttamente nella Console con `stdout`/`stderr` live (anche su prompt senza `\n`, `stdout` unbuffered in C/C++, `Scanner`/`BufferedReader` streaming in Java e seriale diretta per `c_posix`) e risposta a `input()` / `prompt()` / `scanf` / `cin` / `Scanner` (senza alcun campo input pre-esecuzione), sia in SEB lato studente (`SharedArrayBuffer` con `COOP/COEP/CORP`) sia nell’app desktop docente e su HTTP LAN.
   - **5 linguaggi inclusi offline** nel pacchetto (~11.5 MB Brotli): HTML/CSS+JS (`iframe sandbox` su host preview opaco), JavaScript (QuickJS), Python 3.13 + `sqlite3` (Pyodide), SQL (MySQL-compat) e PHP 8.3 + `mysqli`/`PDO("mysql:...")` + form GET/POST interattivi.
-  - **2 pacchetti opzionali** scaricabili in 1 clic da *Impostazioni* o *Sessione Live* con verifica **SHA-256**: **C / C++** (Clang + WASI) e **Java** (`javac` + TeaVM WasmGC senza `eval`).
-  - Controllo per-linguaggio in griglia 4×2 pre-selezionato automaticamente sui linguaggi della verifica e modificabile anche live durante la prova, con coda automatica anti-saturazione su Tunnel Cloudflare.
+  - **3 pacchetti opzionali** scaricabili in 1 clic da *Impostazioni* o *Sessione Live* con verifica **SHA-256**: **C / C++** (Clang + WASI), **Java** (`javac` + TeaVM WasmGC senza `eval`) e **C POSIX (Processi)** (micro-VM Linux 6.6 i386 offline `v86` + musl + TinyCC per `fork()`, `wait()`, `pipe()`, `getpid()`, `pthread`, segnali, con protezioni anti-fork-bomb `RLIMIT_NPROC=32`/`RLIMIT_AS=64MB`, zero rete e 3 UART isolati `I33`).
+  - Controllo per-linguaggio in griglia simmetrica 3×3 pre-selezionato automaticamente sui linguaggi della verifica e modificabile anche live durante la prova, con coda automatica anti-saturazione su Tunnel HTTPS.
   - **Espansione risultati & Viewport responsive:** pulsante **Espandi** (`Esc` per uscire) per portare a schermo intero anteprima HTML/PHP, tabelle SQL o console; selettore split **50/50 ↔ 35/65** nell’editor a schermo intero e preset **100% · Tablet (768px) · Mobile (390px)** sull’anteprima.
   - **Mini-Inspector stile Chrome DevTools** automaticamente disponibile per HTML/CSS e PHP: picker **Ispeziona** con overlay Box Model colorato e HUD dimensioni, **Bordi blocchi** tratteggiati e pannello **Ispettore** (`Elements` con albero DOM espandibile e breadcrumb, `Styles` con regole CSS e Box Model concentrico, `Computed` filtrabile), 100% confinato nella sandbox dell’iframe senza aprire i DevTools di SEB.
 - **Esperienza Studente, Anti-Copia & Accessibilità (`ExamApp`):**
@@ -56,6 +56,7 @@ Applicazione desktop open-source (**GNU GPL v3.0**) cross-platform (**macOS Univ
   - **Heartbeat live ogni 8s:** badge `Online / In pausa / Disconnesso` sul PC docente, Screen Wake Lock API e rilevamento sospensione PC (`sleep_resume`).
   - **Paracadute offline `.consegna` v2 sigillato HMAC-SHA256:** dopo il salvataggio locale il client resta bloccato (`offline_locked`) e l’import docente revoca subito il token studente (riapribile solo con *Riapri prova*).
 - **Correzioni & Export:** menu a tendina per sessione/studente, vista **Lettura / Correzione**, correzione AI assistita, export **`.docx`**, **`.md`**, **`.xlsx`** (anti-formula-injection) e **`Schede_Feedback.html`**.
+- **Aggiornamenti automatici sicuri (Ed25519):** controllo automatico e manuale in *Impostazioni → Aggiornamenti automatici* con verifica crittografica obbligatoria della firma Ed25519 (`I34`) e blocco automatico durante le sessioni live in aula.
 - **Design Hallmark `Console`:** tema scuro (`graphite`) e chiaro (`paper`) con marchio SVG adattivo.
 
 ---
@@ -80,7 +81,7 @@ gh attestation verify SafeGrade_* --repo Jaco2308/SafeGrade
 ```
 
 ### Strumenti esterni opzionali
-- **Tunnel HTTPS gratuiti (Cloudflare + 2 riserve automatiche):** **Cloudflare (`cloudflared`)** e **Tunnelmole (client nativo Rust)** sono **già integrati nell’installer** (macOS e Windows, nessuna installazione richiesta); **`localhost.run`** usa il client OpenSSH integrato di sistema (macOS e Windows 10/11).
+- **Tunnel HTTPS gratuiti (Cloudflare + 2 riserve automatiche):** **Cloudflare (`cloudflared`)** e **Tunnelmole (client nativo Rust)** sono **già integrati nell’installer** (macOS Universal, Windows x64 e Linux x64 — nessuna installazione richiesta); **`localhost.run`** usa il client OpenSSH integrato di sistema.
 - **Motore AI (100% opzionale):** scegli in **Impostazioni → Motori AI** (o nella guida al primo avvio) tra:
   - **Chiave API Cloud** (Gemini AI Studio, OpenAI, Anthropic) custodita nel Portachiavi di sistema.
   - **Ollama locale offline** (0 MB RAM in standby, setup 1-clic di `gemma4:e4b` o `gemma4:12b` direttamente dall’app — su macOS `brew install ollama`, su Windows `winget install Ollama.Ollama`; vedi [ai/README.md](./ai/README.md)).
@@ -106,7 +107,7 @@ CARGO_HTTP_CAINFO="$SSL_CERT_FILE" npm run tauri build -- --bundles app
 Per pubblicare un aggiornamento contemporaneamente per **macOS Universal (`.dmg`)**, **Windows (`-setup.exe`)** e **Linux (`.AppImage` + `.deb`)** su GitHub Releases:
 
 ```bash
-./scripts/release.sh 0.3.5
+./scripts/release.sh 0.4.0
 ```
 
 In alternativa, da **GitHub → Actions → Release SafeGrade → Run workflow** puoi lanciare una build mirata (`all`, `macos`, `windows` o `linux`).

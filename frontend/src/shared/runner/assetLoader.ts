@@ -23,6 +23,13 @@ export const PACK_FILES: Record<RuntimePackId, readonly string[]> = {
     "compile-classlib-teavm.bin",
     "runtime-classlib-teavm.bin",
   ],
+  c_posix: [
+    "v86.wasm",
+    "seabios.bin",
+    "vgabios.bin",
+    "bzImage",
+    "initramfs.cpio.gz",
+  ],
 };
 
 const packCache = new Map<string, Uint8Array>();

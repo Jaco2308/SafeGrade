@@ -28,6 +28,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": "all",
     "externalBin": [
       "binaries/cloudflared"
@@ -53,6 +54,14 @@
         "installMode": "currentUser",
         "installerIcon": "icons/icon.ico"
       }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVFN0EwMERGNDU3MkNDMDcKUldRSHpISkYzd0I2N3MyNEFDZDh1N1ZKb2UvaFN1M1YwTlBQd1ZGWjN5WFFoZjhlQmZmdldpSXEK",
+      "endpoints": [
+        "https://github.com/Jaco2308/SafeGrade/releases/latest/download/latest.json"
+      ]
     }
   }
 }

@@ -33,6 +33,7 @@ fn lang_label(lang: Option<&CodeLanguage>) -> &'static str {
     match lang {
         Some(CodeLanguage::Python) => "Python",
         Some(CodeLanguage::C) => "C",
+        Some(CodeLanguage::CPosix) => "C POSIX (Processi)",
         Some(CodeLanguage::Cpp) => "C++",
         Some(CodeLanguage::Java) => "Java",
         Some(CodeLanguage::Javascript) => "JavaScript",

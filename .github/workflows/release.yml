@@ -206,11 +206,19 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           npx tauri build --target universal-apple-darwin --bundles app
-          APP_PATH="src-tauri/target/universal-apple-darwin/release/bundle/macos/SafeGrade.app"
+          APP_DIR="src-tauri/target/universal-apple-darwin/release/bundle/macos"
+          APP_PATH="${APP_DIR}/SafeGrade.app"
           test -d "${APP_PATH}"
-          # Ensure bundled cloudflared inside SafeGrade.app is a true universal fat binary
-          cp "src-tauri/binaries/cloudflared-universal-apple-darwin" "${APP_PATH}/Contents/MacOS/cloudflared"
-          chmod 755 "${APP_PATH}/Contents/MacOS/cloudflared"
+          CF_ARCHS=$(lipo -archs "${APP_PATH}/Contents/MacOS/cloudflared" || true)
+          if ! (echo "${CF_ARCHS}" | grep -q "arm64" && echo "${CF_ARCHS}" | grep -q "x86_64"); then
+            echo "Aggiorno cloudflared nel bundle con binario Universal..."
+            cp "src-tauri/binaries/cloudflared-universal-apple-darwin" "${APP_PATH}/Contents/MacOS/cloudflared"
+            chmod 755 "${APP_PATH}/Contents/MacOS/cloudflared"
+            if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+              tar -czf "${APP_DIR}/SafeGrade.app.tar.gz" -C "${APP_DIR}" "SafeGrade.app"
+              npx tauri signer sign "${APP_DIR}/SafeGrade.app.tar.gz"
+            fi
+          fi
           APP_ARCHS=$(lipo -archs "${APP_PATH}/Contents/MacOS/safegrade")
           CF_ARCHS=$(lipo -archs "${APP_PATH}/Contents/MacOS/cloudflared")
           echo "SafeGrade archs: ${APP_ARCHS}"

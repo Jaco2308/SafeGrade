@@ -1231,9 +1231,10 @@ export function LiveSessionView() {
 
               {networkMode === "tunnel" &&
                 (allowedRunLanguages.includes("c") ||
-                  allowedRunLanguages.includes("cpp")) && (
+                  allowedRunLanguages.includes("cpp") ||
+                  allowedRunLanguages.includes("c_posix")) && (
                   <p className="field-helper">
-                    Nota Tunnel: C/C++ usa il pacchetto Clang (~20 MB), scaricato una sola volta per postazione con coda automatica così autosalvataggi e consegne restano sempre immediati.
+                    Nota Tunnel: i pacchetti opzionali C/C++ (~20 MB) e C POSIX (~10 MB) vengono scaricati una sola volta per postazione con coda automatica così autosalvataggi e consegne restano sempre immediati.
                   </p>
                 )}
             </div>

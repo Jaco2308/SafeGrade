@@ -75,3 +75,33 @@ declare module "*runner-vendor/teavm-runtime.js" {
     module: WebAssembly.Module;
   }>;
 }
+
+declare module "*runner-vendor/v86/libv86.mjs" {
+  export interface V86BufferImage {
+    buffer: ArrayBuffer;
+  }
+  export interface V86Config {
+    wasm_fn?: (imports: WebAssembly.Imports) => Promise<WebAssembly.Exports>;
+    memory_size?: number;
+    vga_memory_size?: number;
+    bios?: V86BufferImage;
+    vga_bios?: V86BufferImage;
+    bzimage?: V86BufferImage;
+    initrd?: V86BufferImage;
+    cmdline?: string;
+    uart1?: boolean;
+    uart2?: boolean;
+    autostart?: boolean;
+    disable_keyboard?: boolean;
+    disable_mouse?: boolean;
+    disable_speaker?: boolean;
+  }
+  export class V86 {
+    constructor(options: V86Config);
+    add_listener(event: "serial0-output-byte" | "serial1-output-byte" | "serial2-output-byte", cb: (byte: number) => void): void;
+    add_listener(event: string, cb: (...args: unknown[]) => void): void;
+    serial_send_bytes(serial: number, data: Uint8Array): void;
+    stop(): Promise<void> | void;
+    destroy(): Promise<void> | void;
+  }
+}

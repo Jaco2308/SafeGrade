@@ -269,6 +269,7 @@ export function RunnableCodeEditor({
   const hasStdin =
     language === "python" ||
     language === "c" ||
+    language === "c_posix" ||
     language === "cpp" ||
     language === "java" ||
     language === "javascript";
@@ -330,6 +331,7 @@ export function RunnableCodeEditor({
       if (
         cur.language === "python" ||
         cur.language === "c" ||
+        cur.language === "c_posix" ||
         cur.language === "cpp" ||
         cur.language === "java" ||
         cur.language === "javascript"

@@ -822,7 +822,11 @@ pub async fn serve_runtime_asset(
 
     let is_heavy_pack = matches!(
         pack_id,
-        RuntimePackId::Php | RuntimePackId::Python | RuntimePackId::Java | RuntimePackId::Clang
+        RuntimePackId::Php
+            | RuntimePackId::Python
+            | RuntimePackId::Java
+            | RuntimePackId::Clang
+            | RuntimePackId::CPosix
     );
     let _permit = if is_heavy_pack {
         match tokio::time::timeout(

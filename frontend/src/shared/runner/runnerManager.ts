@@ -32,7 +32,7 @@ export interface RunnerStreamCallbacks {
   onReplaceTranscript?: (chunks: TranscriptChunk[]) => void;
 }
 
-type WorkerSlot = "js" | "sqlphp" | "python" | "clang" | "java";
+type WorkerSlot = "js" | "sqlphp" | "python" | "clang" | "java" | "linuxposix";
 
 interface ActiveRunState {
   runId: number;
@@ -68,6 +68,8 @@ export function requiredPackForLanguage(lang: CodeLanguage): RuntimePackId | nul
     case "c":
     case "cpp":
       return "clang";
+    case "c_posix":
+      return "c_posix";
     case "java":
       return "java";
   }
@@ -87,6 +89,8 @@ function slotForLanguage(lang: CodeLanguage): WorkerSlot | null {
     case "c":
     case "cpp":
       return "clang";
+    case "c_posix":
+      return "linuxposix";
     case "java":
       return "java";
   }
@@ -108,6 +112,10 @@ function createWorkerForSlot(slot: WorkerSlot): Worker {
       });
     case "clang":
       return new Worker(new URL("./workers/clangWorker.ts", import.meta.url), {
+        type: "module",
+      });
+    case "linuxposix":
+      return new Worker(new URL("./workers/linuxPosixWorker.ts", import.meta.url), {
         type: "module",
       });
     case "java":
@@ -212,7 +220,11 @@ async function ensureSlotReady(
       return;
     }
     if (msg.type === "progress") {
-      state.activeRun?.callbacks.onProgress?.(msg.progress);
+      if (state.activeRun) {
+        state.activeRun.callbacks.onProgress?.(msg.progress);
+      } else {
+        onProgress?.(msg.progress);
+      }
       return;
     }
     if (msg.type === "stdout-chunk") {
@@ -289,6 +301,7 @@ function isCliLanguage(lang: CodeLanguage): boolean {
   return (
     lang === "python" ||
     lang === "c" ||
+    lang === "c_posix" ||
     lang === "cpp" ||
     lang === "java" ||
     lang === "javascript"
@@ -342,12 +355,16 @@ export function startCodeRun(
 
   let cancelled = false;
   const isCompiled =
-    request.language === "c" || request.language === "cpp" || request.language === "java";
+    request.language === "c" ||
+    request.language === "c_posix" ||
+    request.language === "cpp" ||
+    request.language === "java";
   const timeoutMs =
     request.timeoutMs ?? (isCompiled ? COMPILE_RUN_TIMEOUT_MS : DEFAULT_RUN_TIMEOUT_MS);
   const cliInteractive = Boolean(request.interactive && isCliLanguage(request.language));
-  const useSab = Boolean(cliInteractive && supportsInteractiveStdin());
-  const useReplay = Boolean(cliInteractive && !useSab);
+  const useAsyncSerial = Boolean(cliInteractive && request.language === "c_posix");
+  const useSab = Boolean(cliInteractive && !useAsyncSerial && supportsInteractiveStdin());
+  const useReplay = Boolean(cliInteractive && !useAsyncSerial && !useSab);
   const stdinBuffer = useSab ? createInteractiveStdinBuffer() : null;
 
   let currentRunId = nextRunId++;
@@ -376,6 +393,19 @@ export function startCodeRun(
   };
 
   const sendInput = (line: string) => {
+    if (useAsyncSerial) {
+      const current = slots.get(slot);
+      if (current?.activeRun?.runId === currentRunId) {
+        armCpuTimer(current.activeRun, COMPILE_RUN_TIMEOUT_MS);
+        const msg: WorkerInboundMessage = {
+          type: "stdin-line",
+          runId: currentRunId,
+          text: line,
+        };
+        current.worker.postMessage(msg);
+      }
+      return;
+    }
     if (useSab && stdinBuffer) {
       const current = slots.get(slot);
       if (current?.activeRun?.runId === currentRunId) {
@@ -394,6 +424,18 @@ export function startCodeRun(
   };
 
   const sendEof = () => {
+    if (useAsyncSerial) {
+      const current = slots.get(slot);
+      if (current?.activeRun?.runId === currentRunId) {
+        armCpuTimer(current.activeRun, COMPILE_RUN_TIMEOUT_MS);
+        const msg: WorkerInboundMessage = {
+          type: "stdin-eof",
+          runId: currentRunId,
+        };
+        current.worker.postMessage(msg);
+      }
+      return;
+    }
     if (useSab && stdinBuffer) {
       const current = slots.get(slot);
       if (current?.activeRun?.runId === currentRunId) {
@@ -460,7 +502,7 @@ export function startCodeRun(
         onStdinEcho,
       };
       armCpuTimer(active, timeoutMs);
-      if (useSab) {
+      if (useSab || useAsyncSerial) {
         active.overallTimer = setTimeout(() => {
           terminateSlot(
             slot,

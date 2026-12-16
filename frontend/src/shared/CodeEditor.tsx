@@ -74,6 +74,7 @@ function languageExtension(lang: CodeLanguage) {
     case "python":
       return python();
     case "c":
+    case "c_posix":
     case "cpp":
       return cpp();
     case "java":

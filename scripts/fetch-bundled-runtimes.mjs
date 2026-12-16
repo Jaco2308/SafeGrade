@@ -64,6 +64,11 @@ const SOURCES = {
     sha256: "d0af4569bff0c5b50fa51916ebec3d8ec1f7e8721adadbcbb43207434e4305eb",
     maxBytes: 1 * 1024 * 1024,
   },
+  v86: {
+    url: "https://registry.npmjs.org/v86/-/v86-0.5.494.tgz",
+    sha256: "dca62ce13eed80cb3733251103c3770d3ef6e778bdff73cde429b885efef95d4",
+    maxBytes: 25 * 1024 * 1024,
+  },
 };
 
 const EXPECTED_FILES = [
@@ -84,6 +89,7 @@ const EXPECTED_VENDOR_FILES = [
   "pyodide.mjs",
   "pyodide.asm.js",
   "clang/clang-bundle.js",
+  "v86/libv86.mjs",
 ];
 
 function sha256Hex(buf) {
@@ -332,6 +338,7 @@ async function main() {
     pyodideTgz,
     pySqliteWhl,
     clangBundleJs,
+    v86Tgz,
   ] = await Promise.all([
     fetchVerifiedBytes("quickjs", SOURCES.quickjs),
     fetchVerifiedBytes("sqlite", SOURCES.sqlite),
@@ -340,6 +347,7 @@ async function main() {
     fetchVerifiedBytes("pyodide", SOURCES.pyodide),
     fetchVerifiedBytes("pySqliteWhl", SOURCES.pySqliteWhl),
     fetchVerifiedBytes("clangBundleJs", SOURCES.clangBundleJs),
+    fetchVerifiedBytes("v86", SOURCES.v86),
   ]);
 
   const stats = [];
@@ -423,9 +431,14 @@ async function main() {
   fs.writeFileSync(path.join(VENDOR_ROOT, "pyodide.mjs"), pyEntries.get("package/pyodide.mjs"));
   fs.writeFileSync(path.join(VENDOR_ROOT, "pyodide.asm.js"), pyEntries.get("package/pyodide.asm.js"));
 
-  // 5. Optional pack JS glue for Clang C/C++ in isolated subdir so Vite's asset glob stays scoped
+  // 5. Optional pack JS glue for Clang C/C++ and v86 C POSIX in isolated subdirs
   fs.mkdirSync(path.join(VENDOR_ROOT, "clang"), { recursive: true });
   fs.writeFileSync(path.join(VENDOR_ROOT, "clang/clang-bundle.js"), clangBundleJs);
+  const v86Entries = extractTarEntries(zlib.gunzipSync(v86Tgz), [
+    "package/build/libv86.mjs",
+  ]);
+  fs.mkdirSync(path.join(VENDOR_ROOT, "v86"), { recursive: true });
+  fs.writeFileSync(path.join(VENDOR_ROOT, "v86/libv86.mjs"), v86Entries.get("package/build/libv86.mjs"));
   for (const stale of ["clang-bundle.js", "teavm-runtime.js"]) {
     const stalePath = path.join(VENDOR_ROOT, stale);
     if (fs.existsSync(stalePath)) fs.unlinkSync(stalePath);

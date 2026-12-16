@@ -19,6 +19,15 @@ export type WorkerInboundMessage =
       resetDb?: boolean;
       phpRequest?: PhpHttpRequestInput;
       timeoutMs?: number;
+    }
+  | {
+      type: "stdin-line";
+      runId: number;
+      text: string;
+    }
+  | {
+      type: "stdin-eof";
+      runId: number;
     };
 
 export type WorkerOutboundMessage =

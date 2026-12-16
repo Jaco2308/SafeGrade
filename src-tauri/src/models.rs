@@ -32,6 +32,7 @@ impl QuestionType {
 pub enum CodeLanguage {
     Python,
     C,
+    CPosix,
     Cpp,
     Java,
     Javascript,
@@ -41,9 +42,10 @@ pub enum CodeLanguage {
 }
 
 impl CodeLanguage {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Python,
         Self::C,
+        Self::CPosix,
         Self::Cpp,
         Self::Java,
         Self::Javascript,
@@ -56,6 +58,7 @@ impl CodeLanguage {
         match self {
             Self::Python => "python",
             Self::C => "c",
+            Self::CPosix => "c_posix",
             Self::Cpp => "cpp",
             Self::Java => "java",
             Self::Javascript => "javascript",
@@ -69,6 +72,7 @@ impl CodeLanguage {
         match s {
             "python" => Some(Self::Python),
             "c" => Some(Self::C),
+            "c_posix" => Some(Self::CPosix),
             "cpp" => Some(Self::Cpp),
             "java" => Some(Self::Java),
             "javascript" => Some(Self::Javascript),
@@ -89,16 +93,18 @@ pub enum RuntimePackId {
     Python,
     Clang,
     Java,
+    CPosix,
 }
 
 impl RuntimePackId {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Quickjs,
         Self::Sqlite,
         Self::Php,
         Self::Python,
         Self::Clang,
         Self::Java,
+        Self::CPosix,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -109,6 +115,7 @@ impl RuntimePackId {
             Self::Python => "python",
             Self::Clang => "clang",
             Self::Java => "java",
+            Self::CPosix => "c_posix",
         }
     }
 
@@ -120,6 +127,7 @@ impl RuntimePackId {
             "python" => Some(Self::Python),
             "clang" => Some(Self::Clang),
             "java" => Some(Self::Java),
+            "c_posix" => Some(Self::CPosix),
             _ => None,
         }
     }
@@ -132,6 +140,7 @@ impl RuntimePackId {
             Self::Python => &[CodeLanguage::Python],
             Self::Clang => &[CodeLanguage::C, CodeLanguage::Cpp],
             Self::Java => &[CodeLanguage::Java],
+            Self::CPosix => &[CodeLanguage::CPosix],
         }
     }
 }

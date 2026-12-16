@@ -6,7 +6,8 @@ export type RuntimePackId =
   | "php"
   | "python"
   | "clang"
-  | "java";
+  | "java"
+  | "c_posix";
 
 export type RunnerSurface =
   | { kind: "exam"; sessionToken: string }

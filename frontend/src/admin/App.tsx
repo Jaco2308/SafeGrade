@@ -8,6 +8,7 @@ import {
 } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { check as checkAppUpdate } from "@tauri-apps/plugin-updater";
 import {
   ClipboardCheck,
   FileText,
@@ -78,6 +79,7 @@ export function App() {
   const [activeSession, setActiveSession] = useState<SessionRecord | null>(null);
   const [theme, setTheme] = useState<AppSettings["theme"]>("system");
   const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [availableUpdateVersion, setAvailableUpdateVersion] = useState<string | null>(null);
 
   const dockRef = useRef<HTMLDivElement | null>(null);
   const drawerRef = useRef<HTMLElement | null>(null);
@@ -93,6 +95,25 @@ export function App() {
     width: number;
     ready: boolean;
   }>({ left: 0, width: 0, ready: false });
+
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void checkAppUpdate()
+        .then((update) => {
+          if (!cancelled && update?.available) {
+            setAvailableUpdateVersion(update.version);
+          }
+        })
+        .catch(() => {
+          // Offline or no published latest.json yet — stay silent
+        });
+    }, 3000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, []);
 
   const refreshActiveSession = useCallback(async () => {
     try {
@@ -384,6 +405,9 @@ export function App() {
           )}
           {activeTab === "settings" && (
             <SettingsView
+              hasActiveLiveSession={Boolean(activeSession)}
+              initialUpdateVersion={availableUpdateVersion}
+              onUpdateVersionDetected={setAvailableUpdateVersion}
               onOpenOnboarding={() => setOnboardingOpen(true)}
               onThemeSaved={(savedTheme) => {
                 setTheme(savedTheme);

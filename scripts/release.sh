@@ -60,7 +60,7 @@ if [[ -f "${HALLMARK_SLOPLINT:-$HOME/.gemini/config/skills/hallmark/scripts/slop
   npm run lint:hallmark
 fi
 
-(cd src-tauri && CARGO_HTTP_CAINFO="${SSL_CERT_FILE:-}" cargo test)
+(cd src-tauri && if [[ -n "${SSL_CERT_FILE:-}" ]]; then CARGO_HTTP_CAINFO="$SSL_CERT_FILE" cargo test; else cargo test; fi)
 
 echo "==> Commit, tag $TAG e push su GitHub..."
 git add package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json

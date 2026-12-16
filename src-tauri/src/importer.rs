@@ -1250,6 +1250,7 @@ pub fn normalize_language_alias(raw: &str) -> Option<CodeLanguage> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "python" | "py" | "python3" => Some(CodeLanguage::Python),
         "c" | "clang" | "ansi c" | "linguaggio c" => Some(CodeLanguage::C),
+        "c_posix" | "c-posix" | "c posix" | "posix" | "posix c" => Some(CodeLanguage::CPosix),
         "cpp" | "c++" | "cxx" => Some(CodeLanguage::Cpp),
         "java" => Some(CodeLanguage::Java),
         "javascript" | "js" | "node" | "nodejs" => Some(CodeLanguage::Javascript),
@@ -1278,6 +1279,13 @@ pub fn detect_code_language_from_snippet(snippet: &str) -> Option<CodeLanguage> 
         || low.contains("using namespace std")
     {
         return Some(CodeLanguage::Cpp);
+    }
+    if low.contains("#include <unistd.h>")
+        || low.contains("#include <sys/wait.h>")
+        || low.contains("fork(")
+        || low.contains("pthread_create(")
+    {
+        return Some(CodeLanguage::CPosix);
     }
     if low.contains("#include <stdio.h>")
         || low.contains("#include <stdlib.h>")
@@ -1313,6 +1321,8 @@ fn detect_code_language_from_prompt(prompt: &str) -> Option<CodeLanguage> {
         Some(CodeLanguage::Python)
     } else if low.contains("c++") || low.contains("cpp") {
         Some(CodeLanguage::Cpp)
+    } else if low.contains("c posix") || low.contains("fork(") || low.contains("processi in c") {
+        Some(CodeLanguage::CPosix)
     } else if low.contains("linguaggio c")
         || low.contains("in c ")
         || low.contains("in c,")

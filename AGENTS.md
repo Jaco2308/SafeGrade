@@ -1,6 +1,6 @@
 # SafeGrade — Guida Operativa per Agenti AI e Sviluppatori (`AGENTS.md`)
 
-> **Leggi questo file per primo in ogni nuova sessione.** Contiene l’intero contesto operativo, l’architettura reale, i vincoli inderogabili e i comandi verificati di **SafeGrade** (`v0.3.5`). Per i dettagli interni vedi [ARCHITECTURE.md](./ARCHITECTURE.md) e [THREAT-MODEL.md](./THREAT-MODEL.md).
+> **Leggi questo file per primo in ogni nuova sessione.** Contiene l’intero contesto operativo, l’architettura reale, i vincoli inderogabili e i comandi verificati di **SafeGrade** (`v0.4.0`). Per i dettagli interni vedi [ARCHITECTURE.md](./ARCHITECTURE.md) e [THREAT-MODEL.md](./THREAT-MODEL.md).
 
 ---
 
@@ -10,8 +10,8 @@
 
 1. **Classi e Studenti:** gestione classi, import rapido elenco studenti (CSV / copia-incolla), generazione/rigenerazione **PIN personale a 4 cifre** per ogni studente.
 2. **Verifiche & Griglia di Valutazione:**
-   - 3 tipi di domanda: **Chiusa** (`closed`, valutazione rigorosamente *tutto-o-niente*, mai punteggi parziali), **Aperta** (`open`, criteri parziali), **Codice** (`code`, **8 linguaggi** con editor **CodeMirror 6** e compilatore 100% client-side in sandbox WebAssembly/iframe: `html_css`, `javascript`, `python`, `sql`, `php`, `c`, `cpp`, `java`).
-   - **Compilatore 100% client-side + Terminale CLI real-time universale (zero codice studente sul PC docente):** HTML/CSS+JS (`iframe sandbox` su host preview opaco con CSP dedicata), QuickJS, Python 3.13 + `sqlite3` (Pyodide), PHP 8.3 + MySQL-compat (`mysqli`/`PDO("mysql:...")` via `WP_MySQL_On_SQLite` + form GET/POST), C/C++ (Clang + WASI con `stdout` unbuffered `_IONBF` e `-fno-exceptions` su C++ per `std::string`/`std::getline`) e Java (`javac` + TeaVM WasmGC senza `eval`, con `Scanner` e `System.in` streaming line-by-line via `javaStreamingIo.ts`). Terminale CLI interattivo in tempo reale sia lato studente SEB (`SharedArrayBuffer` + `Atomics.wait` con header `COOP/COEP/CORP`) sia lato docente in Tauri WebView e su HTTP LAN (replay interattivo universale con cache binari WASM C/C++/Java, streaming live `stdout`/`stderr` anche senza `\n`, prompt inline `>` con pausa timer CPU, nessun tab `Input` pre-esecuzione). 5 linguaggi inclusi offline in `src-tauri/resources/runtimes/` (~11.5 MB Brotli via `npm run fetch:runtimes`), C/C++ e Java scaricabili opzionalmente in 1 clic con verifica SHA-256. Abilitazione per-linguaggio in griglia 4×2 (pre-selezionata automaticamente sui linguaggi della verifica, modificabile anche live durante la prova) e pulsante **Esegui** anche in Correzione (con anteprima HTML/PHP a JS spento di default).
+   - 3 tipi di domanda: **Chiusa** (`closed`, valutazione rigorosamente *tutto-o-niente*, mai punteggi parziali), **Aperta** (`open`, criteri parziali), **Codice** (`code`, **9 linguaggi** con editor **CodeMirror 6** e compilatore 100% client-side in sandbox WebAssembly/iframe: `html_css`, `javascript`, `python`, `sql`, `php`, `c`, `cpp`, `java`, `c_posix`).
+   - **Compilatore 100% client-side + Terminale CLI real-time universale + Micro-VM C POSIX (zero codice studente sul PC docente):** HTML/CSS+JS (`iframe sandbox` su host preview opaco con CSP dedicata), QuickJS, Python 3.13 + `sqlite3` (Pyodide), PHP 8.3 + MySQL-compat (`mysqli`/`PDO("mysql:...")` via `WP_MySQL_On_SQLite` + form GET/POST), C/C++ (Clang + WASI con `stdout` unbuffered `_IONBF` e `-fno-exceptions` su C++ per `std::string`/`std::getline`), Java (`javac` + TeaVM WasmGC senza `eval`, con `Scanner` e `System.in` streaming line-by-line via `javaStreamingIo.ts`) e **C POSIX (Processi)** (`c_posix` — `fork()`, `wait()`, `pipe()`, `getpid()`, `pthread`, segnali in micro-VM Linux i386 offline `v86` + musl + TinyCC senza rete, protocollo 3-UART con controllo root-only + `nobody` + `RLIMIT_NPROC=32`/`RLIMIT_AS=64MB`, `I33`). Terminale CLI interattivo in tempo reale sia lato studente SEB (`SharedArrayBuffer` + `Atomics.wait` con header `COOP/COEP/CORP`) sia lato docente in Tauri WebView e su HTTP LAN (replay interattivo universale con cache binari WASM C/C++/Java, streaming seriale diretto per `c_posix`, streaming live `stdout`/`stderr` anche senza `\n`, prompt inline `>` con pausa timer CPU, nessun tab `Input` pre-esecuzione). 5 linguaggi inclusi offline in `src-tauri/resources/runtimes/` (~11.5 MB Brotli via `npm run fetch:runtimes`), 3 pacchetti opzionali (`clang`, `java`, `c_posix`) scaricabili in 1 clic con verifica SHA-256. Abilitazione per-linguaggio in griglia simmetrica 3×3 (pre-selezionata automaticamente sui linguaggi della verifica, modificabile anche live durante la prova) e pulsante **Esegui** anche in Correzione (con anteprima HTML/PHP a JS spento di default).
    - **Immagini nelle tracce, Codice-Immagine Canvas e Varianti Equivalenti:** upload/incolla/drag&drop immagini raster (**PNG, JPEG, WebP** max 2 MB, max 30/verifica, validazione magic bytes `I28`, zero SVG) con snapshot `session_assets` e rendering in `.docx` e `Schede_Feedback.html`; opzione **Mostra codice nei testi come immagine** (`CodeBlockCanvas` HiDPI non selezionabile per tracce chiuse/aperte); supporto **varianti equivalenti (A/B/C…)** per ogni domanda con assegnazione casuale bilanciata per studente e calcolo equo di `max_points`, correzione ed export.
    - **Espansione risultati & Mini-Inspector stile Chrome DevTools:** pulsante **Espandi** (`Esc` per chiudere) per visualizzare risultati HTML/CSS, PHP, SQL e console a schermo intero, split editor **50/50 ↔ 35/65**, preset viewport **100% · Tablet (768px) · Mobile (390px)** e **Mini-Inspector** automaticamente disponibile per HTML/CSS e PHP (picker **Ispeziona** con overlay Box Model multi-livello + HUD dimensioni, **Bordi blocchi**, pannello **Ispettore** con `Elements` + breadcrumb, `Styles` regole CSS + Box Model concentrico, `Computed` filtrabile) 100% confinato nell’iframe sandbox opaco senza sbloccare i DevTools reali di SEB.
    - Editor **Hybrid B+A** con `NumericStepper` custom (zero `<input type="number">`), anteprima studente inline, opzione facoltativa **sezioni sequenziali one-way** (`lock_sections`, spenta di default), griglia di valutazione (`GradingGridPanel`) con soglia sufficienza, arrotondamento e fasce di voto.
@@ -33,9 +33,10 @@
    - Selezione sessione e studente da menu a tendina con vista **Lettura** e vista **Correzione** (chiuso auto bloccato, aperto/codice editabile per criterio).
    - Correzione AI automatica tramite **Antigravity (`agy`)** o **Ollama locale**, più export/import pacchetto **Antigravity offline** (`ISTRUZIONI_CORREZIONE.md` + `valutazioni.json`).
    - Export **`.docx`** (singolo e batch classe), **`.md`** (singolo e batch), **`.xlsx`** (anti-formula-injection) e **`Schede_Feedback.html`** (auto-contenuto con CSP rigida).
-6. **Cross-Platform & CI/CD GitHub:**
+6. **Cross-Platform, Auto-Updater Ed25519 & CI/CD GitHub:**
    - Repository GitHub **pubblico** (`Jaco2308/SafeGrade`, GNU GPL v3.0) con mirror privato di backup (`Jaco2308/SafeGrade-private`).
-   - Workflow `.github/workflows/ci.yml` (verifica automatica `macos-latest`, `windows-latest`, `ubuntu-22.04`) e `.github/workflows/release.yml` (compila e pubblica macOS Universal `.dmg`, Windows x64 `-setup.exe` NSIS, Linux x64 `.AppImage`/`.deb`, `SHA256SUMS.txt` e attestazioni SLSA Build Provenance).
+   - **Auto-Updater gratuito firmato Ed25519 (`I34`):** `tauri-plugin-updater` + `tauri-plugin-process` verificano `latest.json` su GitHub Releases con chiave pubblica Ed25519 in `tauri.conf.json` (installazione bloccata durante Sessione Live).
+   - Workflow `.github/workflows/ci.yml` (verifica automatica `macos-latest`, `windows-latest`, `ubuntu-22.04`), `.github/workflows/build-posix-runtime.yml` (build riproducibile + test live `v86` + SLSA per `safegrade-c-posix-v1.tgz`) e `.github/workflows/release.yml` (compila e pubblica macOS Universal `.dmg`, Windows x64 `-setup.exe` NSIS, Linux x64 `.AppImage`/`.deb`, `latest.json` firmato Ed25519, `SHA256SUMS.txt` e attestazioni SLSA Build Provenance).
 
 ---
 
@@ -55,7 +56,7 @@
    - Etichette pulsanti concise (`<= 24` caratteri), apostrofi/virgolette tipografici (`’`, `“ ”`), massimo un `·` per stringa metadata.
    - Mantieni la topbar con `padding-inline-start: 5.5rem` su macOS (semafori finestra) e `var(--space-lg)` su Windows/Linux (`html[data-platform="windows"]`, `html[data-platform="linux"]`).
    - Prima di ogni commit/release verifica **`npm run lint:hallmark`** → deve risultare **`0 FAIL, 0 REFLEX, 0 WARN`**.
-3. **Sicurezza (`THREAT-MODEL.md` — invarianti `I1–I32`, `G1–G3`):**
+3. **Sicurezza (`THREAT-MODEL.md` — invarianti `I1–I34`, `G1–G3`):**
    - Nessuna route admin o segreto sul server Axum studenti (`src-tauri/src/server/`).
    - Nessuna password SEB in chiaro in SQLite (solo `"sha256:<64-hex>"`).
    - Tutti i subprocess (`cloudflared`, `ollama`, `agy`) devono passare da `platform::apply_sanitized_env` (`env_clear()` + allowlist non-segreta + `CREATE_NO_WINDOW` su Windows) senza invocazione shell.
@@ -93,7 +94,7 @@
 | `seb.rs` | Generazione XML `.seb` plist, calcolo `seb_config_key` (SHA-256 JSON canonico), hashing `"sha256:<hex>"` password uscita SEB. |
 | `tunnel.rs` | Orchestratore tunnel HTTPS multi-provider con failover automatico (`Cloudflare → Tunnelmole pure-Rust WSS → localhost.run SSH hardened`), verifica `/health` JSON con UA SEB (`I31`), rilevamento `cloudflared`/`ssh` e interfacce LAN (`if-addrs`). |
 | `backup.rs` | Firma/verifica HMAC-SHA256 `.consegna` v2, import consegne offline, backup JSON best-effort in `Documents/SafeGrade/consegne`. |
-| `runtimes.rs` | Gestione pacchetti WebAssembly client-side (5 integrati + `clang`/`java` opzionali), download HTTPS verificati SHA-256, anti-TOCTOU/symlink e decompressione Brotli. |
+| `runtimes.rs` | Gestione pacchetti WebAssembly client-side (5 integrati + `clang`/`java`/`c_posix` opzionali), download HTTPS verificati SHA-256, anti-TOCTOU/symlink e decompressione Brotli. |
 | `importer.rs` | Parser nativi `.docx` (ZIP bomb cap 10 MB, anti-XXE), `.pdf` (`pdf-extract` + `catch_unwind`), `.md`/`.txt`, import griglie e studenti. |
 | `secrets.rs` | Gestione sicura chiavi API AI (`I24`) nel Portachiavi OS (`keyring` v3: macOS Keychain / Windows Credential Manager, mai in SQLite) con masking `••••1234` e redazione errori, più pulizia all’avvio di eventuali slot legacy `seb_quit:active` (`I32`). |
 | `ai/` | Router multi-AI (`mod.rs`), guardie anti-SSRF/no-redirect (`net_guard.rs`), adapter HTTP (`http_providers.rs`: Gemini/OpenAI/Anthropic/OpenAI-compat), CLI sandboxed (`cli_providers.rs`: `claude`/`codex`/`gemini` — no Hermes), setup 1-clic Ollama (`ollama_setup.rs`: `gemma4:e4b`/`12b`). |
@@ -115,15 +116,15 @@
 | `admin/components/GradingGridPanel.tsx` | Editor griglia di valutazione, soglia sufficienza, arrotondamento e fasce voto. |
 | `admin/views/ImportModal.tsx` | Import `.docx`/`.md`/`.pdf` (parser deterministico o assistito da Antigravity/Ollama) + anteprima editabile. |
 | `admin/views/GenerateExamModal.tsx` | Generatore AI verifiche da prompt/libro (Antigravity o Ollama, conteggio esatto chiuse/aperte/codice, streaming progress + annullamento). |
-| `admin/views/LiveSessionView.tsx` | Avvio sessione (Tunnel HTTPS multi-provider `Auto/Cloudflare/Tunnelmole/localhost.run`, LAN, Localhost), selettore compilatori 4×2 con stato ON/OFF, modalità kiosk SEB Windows, link `/join` + QR Code SVG offline (`QrCodeSvg.tsx`) con modale proiettore, visualizzazione/copia protetta password uscita SEB **solo durante la sessione live** (`Mostra`/`Copia`, auto-hide 30s, mai salvata né mostrata nelle sessioni precedenti), download `.seb`, monitoraggio live (`Online / In pausa / Disconnesso`, `Fase codice`), import `.consegna`, storico sessioni. |
+| `admin/views/LiveSessionView.tsx` | Avvio sessione (Tunnel HTTPS multi-provider `Auto/Cloudflare/Tunnelmole/localhost.run`, LAN, Localhost), selettore compilatori 3×3 (9 linguaggi incluso `C POSIX`) con stato ON/OFF, modalità kiosk SEB Windows, link `/join` + QR Code SVG offline (`QrCodeSvg.tsx`) con modale proiettore, visualizzazione/copia protetta password uscita SEB **solo durante la sessione live** (`Mostra`/`Copia`, auto-hide 30s, mai salvata né mostrata nelle sessioni precedenti), download `.seb`, monitoraggio live (`Online / In pausa / Disconnesso`, `Fase codice`), import `.consegna`, storico sessioni. |
 | `admin/views/GradingView.tsx` | Revisione compiti con menu a tendina (sessione + studente), switch **Lettura / Correzione**, chip variante, visualizzazione immagini `session_assets`, correzione AI multi-provider, export `.docx`/`.md`/`.xlsx`/`HTML`. |
 | `admin/components/AiProviderPicker.tsx` | Selettore unificato multi-AI (`auto` + API Cloud + Locale/Open-Source + CLI) con chip privacy `Locale` / `Cloud`. |
 | `admin/components/OnboardingModal.tsx` | Guida opzionale al primo avvio (chiave API nel Portachiavi, Ollama 1-clic, o salto immediato). |
-| `admin/views/SettingsView.tsx` | Impostazioni generali (incluso provider tunnel predefinito), hub **Motori AI** (3 tab: API Cloud/Keychain, Locale/Ollama 1-clic/Colibrì, CLI rilevate), compilatori WASM e diagnostica dei 3 provider tunnel (`Cloudflare`, `Tunnelmole`, `localhost.run`). |
+| `admin/views/SettingsView.tsx` | Impostazioni generali (incluso provider tunnel predefinito), **Aggiornamenti automatici Ed25519** (`tauri-plugin-updater`, bloccati durante Sessione Live), hub **Motori AI** (3 tab: API Cloud/Keychain, Locale/Ollama 1-clic/Colibrì, CLI rilevate), compilatori WASM (incluso `c_posix`) e diagnostica dei 3 provider tunnel (`Cloudflare`, `Tunnelmole`, `localhost.run`). |
 | `exam/ExamApp.tsx` | Web app studente servita in SEB 3.x (anti-copia totale, sezioni sequenziali opzionali, heartbeat 8s + Wake Lock + `sleep_resume`, tema `Sistema/Scuro/Chiaro`, zoom `90%–150%`, login PIN, autosalvataggio, CodeMirror 6, timer, consegna online + stato `offline_locked` `.consegna` v2). |
 | `exam/offlineFallback.ts` & `cryptoFallback.ts` | Generazione file `.consegna` v2 firmato HMAC-SHA256 (`sessionStorage` per token, persistenza `offline_locked`, fallback puro TS per HTTP LAN). |
-| `shared/CodeEditor.tsx` | Wrapper CodeMirror 6 per gli 8 linguaggi (incluso C, `disableClipboard`, dark+light, cursore ad alto contrasto + footer `Riga/Col`, zoom in `rem`, split-screen fullscreen `50/50 · 35/65`). |
-| `shared/RunnableCodeEditor.tsx` & `shared/runner/` | Wrapper compilatore/runner client-side per gli 8 linguaggi (terminale CLI real-time universale `interactiveStdin.ts` via `SharedArrayBuffer` + Tier-2 replay interattivo senza tab `Input` pre-esecuzione, `stdout` unbuffered C/C++ e streaming `Scanner`/`System.in` Java in `javaStreamingIo.ts`, cache binari WASM C/C++/Java, host anteprima iframe opaco `htmlCssRunner.ts`, Mini-Inspector Chrome-like `DomInspectorPanel.tsx`, espansione fullscreen + viewport `100%/768px/390px`, 5 Web Worker ermetici, bridge MySQL PHP/SQL, TeaVM CSP-safe). |
+| `shared/CodeEditor.tsx` | Wrapper CodeMirror 6 per i 9 linguaggi (inclusi C e C POSIX, `disableClipboard`, dark+light, cursore ad alto contrasto + footer `Riga/Col`, zoom in `rem`, split-screen fullscreen `50/50 · 35/65`). |
+| `shared/RunnableCodeEditor.tsx` & `shared/runner/` | Wrapper compilatore/runner client-side per i 9 linguaggi (terminale CLI real-time universale `interactiveStdin.ts` via `SharedArrayBuffer` + Tier-2 replay interattivo senza tab `Input` pre-esecuzione, `stdout` unbuffered C/C++ e streaming `Scanner`/`System.in` Java in `javaStreamingIo.ts`, micro-VM `linuxPosixWorker.ts` 3-UART per `c_posix`, cache binari WASM C/C++/Java, host anteprima iframe opaco `htmlCssRunner.ts`, Mini-Inspector Chrome-like `DomInspectorPanel.tsx`, espansione fullscreen + viewport `100%/768px/390px`, 6 Web Worker ermetici, bridge MySQL PHP/SQL, TeaVM & `libv86.mjs` CSP-safe). |
 | `shared/MarkdownView.tsx` & `shared/CodeBlockCanvas.tsx` | Rendering Markdown sanitizzato via `DOMPurify` (supporta `inline`, risoluzione sicura `sg-asset://` e rendering opzionale blocchi codice su `<canvas>` HiDPI non selezionabile). |
 | `shared/NumericStepper.tsx` | Input numerico custom cross-browser senza bug dello zero iniziale né spinner nativi invisibili. |
 | `shared/types.ts` | Interfacce TypeScript speculari a `src-tauri/src/models.rs`. |
@@ -134,8 +135,10 @@
 - `src-tauri/capabilities/default.json` — permessi minimi Tauri IPC.
 - `ai/Modelfile.safegrade-docente` — definizione modello locale Ollama (`FROM gemma4:12b`).
 - `ai/train_lora_mlx.py` & `ai/README.md` — pipeline opzionale fine-tuning LoRA su Apple Silicon.
-- `.github/workflows/release.yml` — build & test `macos-latest` + `windows-latest` (`cargo test --release`, esclusione Defender sul runner Windows, cache condivisa su `main`) + pubblicazione GitHub Release con `SHA256SUMS.txt`.
-- `scripts/release.sh` — rilascio sincronizzato macOS + Windows in un solo comando.
+- `.github/workflows/ci.yml` — verifica automatica `macos-latest`, `windows-latest`, `ubuntu-22.04`.
+- `.github/workflows/build-posix-runtime.yml` — build riproducibile + test live su `v86` + SLSA provenance per il pacchetto opzionale `safegrade-c-posix-v1.tgz`.
+- `.github/workflows/release.yml` — build & test `macos-latest` (Universal) + `windows-latest` (NSIS) + `ubuntu-22.04` (`.AppImage`/`.deb`) + pubblicazione GitHub Release con `latest.json` firmato Ed25519, `SHA256SUMS.txt` e attestazioni SLSA Build Provenance.
+- `scripts/release.sh` — rilascio sincronizzato macOS Universal + Windows + Linux (con push su `origin` e `private`) in un solo comando.
 
 ---
 
@@ -159,14 +162,14 @@ touch src-tauri/target/release/bundle/macos/SafeGrade.app
 ```
 Output: `src-tauri/target/release/bundle/macos/SafeGrade.app`.
 
-### Pubblicare un aggiornamento sincronizzato macOS + Windows su GitHub
+### Pubblicare un aggiornamento sincronizzato macOS Universal + Windows + Linux su GitHub
 ```bash
 # Assicurati prima di aver committato tutte le modifiche su main:
-./scripts/release.sh 0.3.5
+./scripts/release.sh 0.4.0
 ```
 Oppure build mirata manuale da GitHub Actions (es. solo Windows):
 ```bash
-gh workflow run release.yml --ref main -f target=windows -f release_tag=v0.3.5
+gh workflow run release.yml --ref main -f target=windows -f release_tag=v0.4.0
 gh run watch
 ```
 
@@ -175,7 +178,6 @@ gh run watch
 ## 5. Decisioni Già Chiuse (contesto storico utile)
 
 - **Respondus LockDown Browser:** analizzato e **scartato** (client proprietario legato a licenza istituzionale/OEM, non esportabile liberamente come `.seb`). SafeGrade usa **Safe Exam Browser 3.x**.
-- **Modello AI primario:** **Antigravity CLI (`agy`)** con modello predefinito `gemini-4-hydrogen-high` (usa l’abbonamento Google AI Pro dell’utente).
-- **Modello AI locale di rollback:** **Gemma 4 (`gemma4:12b`)** + alias **`safegrade-docente:latest`** (Qwen 2.5 è stato rimosso). Gestito **on-demand** a 0 MB RAM in standby.
-- **Icona e Topbar:** icona macOS/Windows custom scudo bordo oro su grafite scura con `>_` oro e spunta bianca interna (`src-tauri/icons/`); topbar in-app con marchio SVG pulito che si adatta dinamicamente ai temi chiaro e scuro.
-- **Sincronizzazione dati tra PC:** il **codice/installer** si sincronizza via GitHub Releases (`Jaco2308/SafeGrade`, pubblico GPL-3.0; mirror backup su `private`); il **database studenti** resta locale su ciascun PC per privacy/GDPR (le verifiche si scambiano via Export/Import `.docx`/`.md`).
+- **Architettura Multi-AI opzionale:** scelta libera tra **API Cloud** (Gemini, OpenAI, Anthropic nel Portachiavi OS), **Ollama locale on-demand** (`gemma4:e4b` / `gemma4:12b` → `safegrade-docente:latest`, `0 MB` RAM in standby), server **OpenAI-compatibili** (Colibrì, LM Studio, `llama.cpp`, OpenRouter, Groq, Mistral, DeepSeek) e **CLI sandboxed** (`agy`, `claude`, `codex`, `gemini` — **Hermes CLI** escluso).
+- **Icona e Topbar:** icona macOS/Windows/Linux custom scudo bordo oro su grafite scura con `>_` oro e spunta bianca interna (`src-tauri/icons/`); topbar in-app con marchio SVG pulito che si adatta dinamicamente ai temi chiaro e scuro.
+- **Sincronizzazione dati tra PC:** il **codice/installer** si sincronizza via GitHub Releases (`Jaco2308/SafeGrade`, pubblico GPL-3.0; mirror backup su `private`) e auto-updater Ed25519; il **database studenti** resta locale su ciascun PC per privacy/GDPR (le verifiche si scambiano via Export/Import `.docx`/`.md`).

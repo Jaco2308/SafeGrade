@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import { save } from "@tauri-apps/plugin-dialog";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { check as checkAppUpdate, type Update } from "@tauri-apps/plugin-updater";
 import {
   Bot,
   ChevronDown,
@@ -47,11 +50,17 @@ const COMPAT_PRESETS: { id: string; label: string; url: string }[] = [
 interface SettingsViewProps {
   onThemeSaved: (theme: AppSettings["theme"]) => void;
   onOpenOnboarding?: () => void;
+  hasActiveLiveSession?: boolean;
+  initialUpdateVersion?: string | null;
+  onUpdateVersionDetected?: (version: string | null) => void;
 }
 
 export function SettingsView({
   onThemeSaved,
   onOpenOnboarding,
+  hasActiveLiveSession = false,
+  initialUpdateVersion = null,
+  onUpdateVersionDetected,
 }: SettingsViewProps) {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [profile, setProfile] = useState<AiImportProfile>({
@@ -92,6 +101,76 @@ export function SettingsView({
   const [packProgress, setPackProgress] =
     useState<RuntimeInstallProgressEvent | null>(null);
   const [packMessage, setPackMessage] = useState("");
+
+  const [appVersion, setAppVersion] = useState<string>("");
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [pendingUpdate, setPendingUpdate] = useState<Update | null>(null);
+  const [updateMessage, setUpdateMessage] = useState<string>(
+    initialUpdateVersion
+      ? `È disponibile SafeGrade v${initialUpdateVersion}. Premi “Controlla aggiornamenti” per verificare e installare.`
+      : ""
+  );
+  const [updateProgressPct, setUpdateProgressPct] = useState<number | null>(null);
+
+  useEffect(() => {
+    void getVersion()
+      .then((v) => setAppVersion(v))
+      .catch(() => {});
+  }, []);
+
+  async function handleCheckAppUpdate() {
+    setCheckingUpdate(true);
+    setUpdateMessage("");
+    setUpdateProgressPct(null);
+    try {
+      const update = await checkAppUpdate();
+      if (update && update.available) {
+        setPendingUpdate(update);
+        onUpdateVersionDetected?.(update.version);
+        setUpdateMessage(`Nuova versione disponibile: v${update.version}.`);
+      } else {
+        setPendingUpdate(null);
+        onUpdateVersionDetected?.(null);
+        setUpdateMessage("SafeGrade è già aggiornato all’ultima versione.");
+      }
+    } catch (err) {
+      setUpdateMessage(`Controllo non riuscito: ${getErrorMessage(err, "rete non raggiungibile.")}`);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }
+
+  async function handleInstallAppUpdate() {
+    if (!pendingUpdate || hasActiveLiveSession || installingUpdate) return;
+    setInstallingUpdate(true);
+    setUpdateProgressPct(0);
+    setUpdateMessage("Download e verifica firma Ed25519 in corso…");
+    let totalBytes = 0;
+    let downloadedBytes = 0;
+    try {
+      await pendingUpdate.downloadAndInstall((event) => {
+        if (event.event === "Started") {
+          totalBytes = event.data.contentLength ?? 0;
+          downloadedBytes = 0;
+        } else if (event.event === "Progress") {
+          downloadedBytes += event.data.chunkLength;
+          if (totalBytes > 0) {
+            setUpdateProgressPct(Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)));
+          }
+        } else if (event.event === "Finished") {
+          setUpdateProgressPct(100);
+          setUpdateMessage("Aggiornamento verificato. Riavvio di SafeGrade…");
+        }
+      });
+      await relaunch();
+    } catch (err) {
+      setUpdateMessage(
+        `Installazione aggiornamento non riuscita: ${getErrorMessage(err, "verifica firma o download fallito.")}`
+      );
+      setInstallingUpdate(false);
+    }
+  }
 
   const refreshEnv = useCallback(async () => {
     setCheckingEnv(true);
@@ -1904,7 +1983,9 @@ export function SettingsView({
                           : `Porta 443 · ${envStatus.cloudflared_path}`
                         : envStatus.platform === "windows"
                           ? "Non trovato. Reinstalla SafeGrade o esegui: winget install Cloudflare.cloudflared"
-                          : "Non trovato. Reinstalla SafeGrade o esegui: brew install cloudflared"}
+                          : envStatus.platform === "linux"
+                            ? "Non trovato. Reinstalla SafeGrade o installa cloudflared dal gestore pacchetti."
+                            : "Non trovato. Reinstalla SafeGrade o esegui: brew install cloudflared"}
                     </span>
                   </div>
                   <span
@@ -1943,6 +2024,61 @@ export function SettingsView({
                     {envStatus.ssh_available ? "Pronto (SSH)" : "SSH assente"}
                   </span>
                 </div>
+              </div>
+            )}
+          </div>
+
+          <div className="panel-surface stack-md">
+            <div className="row-between">
+              <div>
+                <h2>Aggiornamenti automatici</h2>
+                <p className="view-subtitle">
+                  Verifica e installa nuove versioni ufficiali da GitHub Releases con controllo crittografico Ed25519.
+                </p>
+              </div>
+              <div className="row-gap-xs">
+                {appVersion && (
+                  <span className="chip measured">v{appVersion}</span>
+                )}
+                <button
+                  type="button"
+                  className={`btn ${checkingUpdate ? "is-loading" : ""}`}
+                  disabled={checkingUpdate || installingUpdate}
+                  onClick={() => void handleCheckAppUpdate()}
+                >
+                  <RefreshCw size={15} aria-hidden="true" />
+                  Controlla aggiornamenti
+                </button>
+              </div>
+            </div>
+
+            {updateMessage && (
+              <p className="field-helper" role="status">
+                {updateMessage}
+              </p>
+            )}
+
+            {pendingUpdate && (
+              <div className="runtime-pack-row">
+                <div className="runtime-pack-meta">
+                  <strong>SafeGrade v{pendingUpdate.version} pronto per l’installazione</strong>
+                  <span className="field-helper">
+                    {hasActiveLiveSession
+                      ? "Termina prima la sessione live in corso: il riavvio è bloccato durante una verifica."
+                      : updateProgressPct !== null
+                        ? `Download e verifica firma Ed25519: ${updateProgressPct}%`
+                        : pendingUpdate.body || "Firma Ed25519 verificata automaticamente prima del riavvio."}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className={`btn btn--primary btn--compact ${installingUpdate ? "is-loading" : ""}`}
+                  disabled={hasActiveLiveSession || installingUpdate}
+                  onClick={() => void handleInstallAppUpdate()}
+                >
+                  <Download size={14} aria-hidden="true" />
+                  Installa e riavvia
+                </button>
               </div>
             )}
           </div>

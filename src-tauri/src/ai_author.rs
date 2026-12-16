@@ -598,7 +598,7 @@ fn exam_json_schema() -> serde_json::Value {
                         "correct_option_indices": { "type": "array", "items": { "type": "integer" } },
                         "code_language": {
                             "type": ["string", "null"],
-                            "enum": ["python", "c", "cpp", "java", "javascript", "sql", "php", "html_css", null]
+                            "enum": ["python", "c", "c_posix", "cpp", "java", "javascript", "sql", "php", "html_css", null]
                         },
                         "starter_code": { "type": ["string", "null"] },
                         "max_points": { "type": "number" },

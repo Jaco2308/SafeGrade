@@ -2252,10 +2252,10 @@ html[data-platform="other"] .topbar {
   align-items: center;
 }
 
-/* Language compiler toggles (LiveSessionView — symmetric 4x2 grid, zero text overflow) */
+/* Language compiler toggles (LiveSessionView — symmetric 3x3 grid for 9 languages, zero text overflow) */
 .lang-toggle-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-xs);
 }
 

@@ -212,6 +212,8 @@ function starterTemplateForLanguage(lang: CodeLanguage): string {
       return "def risolvi(dati):\n    # Scrivi qui la tua soluzione\n    pass\n";
     case "c":
       return "#include <stdio.h>\n\nint main(void) {\n    return 0;\n}\n";
+    case "c_posix":
+      return "#include <stdio.h>\n#include <unistd.h>\n#include <sys/wait.h>\n\nint main(void) {\n    pid_t pid = fork();\n    if (pid == 0) {\n        printf(\"Figlio PID=%d, PPID=%d\\n\", (int)getpid(), (int)getppid());\n        return 0;\n    }\n    wait(NULL);\n    printf(\"Padre PID=%d, figlio=%d\\n\", (int)getpid(), (int)pid);\n    return 0;\n}\n";
     case "cpp":
       return "#include <iostream>\nusing namespace std;\n\nint main() {\n    return 0;\n}\n";
     case "java":
@@ -951,6 +953,7 @@ function QuestionAccordionCard({
               (question.code_language ?? "python") === "php" ||
               (question.code_language ?? "python") === "python" ||
               (question.code_language ?? "python") === "c" ||
+              (question.code_language ?? "python") === "c_posix" ||
               (question.code_language ?? "python") === "cpp" ||
               (question.code_language ?? "python") === "java" ||
               (question.code_language ?? "python") === "javascript") && (
@@ -1013,6 +1016,7 @@ function QuestionAccordionCard({
 
                     {((question.code_language ?? "python") === "python" ||
                       (question.code_language ?? "python") === "c" ||
+                      (question.code_language ?? "python") === "c_posix" ||
                       (question.code_language ?? "python") === "cpp" ||
                       (question.code_language ?? "python") === "java" ||
                       (question.code_language ?? "python") === "javascript") && (
