@@ -246,9 +246,9 @@ jobs:
 
           chmod 600 /dev/ttyS0
           chmod 666 /dev/ttyS1 /dev/ttyS2
-          stty -F /dev/ttyS0 115200 sane -echo icrnl -onlcr 2>/dev/null || true
-          stty -F /dev/ttyS1 115200 sane -echo icrnl -onlcr 2>/dev/null || true
-          stty -F /dev/ttyS2 115200 raw -echo -onlcr 2>/dev/null || true
+          stty -F /dev/ttyS0 115200 sane clocal -echo icrnl -onlcr -ixon -ixoff -crtscts 2>/dev/null || true
+          stty -F /dev/ttyS1 115200 sane clocal -echo icrnl -onlcr -ixon -ixoff -crtscts 2>/dev/null || true
+          stty -F /dev/ttyS2 115200 raw clocal -echo -onlcr -ixon -ixoff -crtscts 2>/dev/null || true
 
           exec 3<>/dev/ttyS0
           printf 'SG_READY\n' >&3
@@ -285,7 +285,7 @@ jobs:
                   cat /tmp/work/cc.err > /dev/ttyS2
                 fi
                 chmod 755 /tmp/work/prog
-                stty -F /dev/ttyS1 115200 sane -echo icrnl -onlcr 2>/dev/null || true
+                stty -F /dev/ttyS1 115200 sane clocal -echo icrnl -onlcr -ixon -ixoff -crtscts 2>/dev/null || true
                 printf 'SG_RUNNING %s\n' "$nonce" >&3
                 timeout -k 1 15 /usr/bin/sg-exec /tmp/work/prog </dev/ttyS1 >/dev/ttyS1 2>/dev/ttyS2
                 rc=$?
@@ -298,16 +298,25 @@ jobs:
           INIT_SH
           chmod 755 "$R/init"
 
-          # Sanity-test TinyCC compilation inside the minimal rootfs before packing
-          cat <<'SANITY' > "$R/tmp/sanity.c"
+          # Sanity-test TinyCC compilation + timeout + sg-exec inside the minimal rootfs before packing
+          mkdir -p "$R/tmp/work"
+          chmod 777 "$R/tmp/work"
+          cat <<'SANITY' > "$R/tmp/work/sanity.c"
           #include <stdio.h>
           #include <unistd.h>
+          #include <sys/wait.h>
           #include <pthread.h>
-          int main(void) { printf("OK %d\n", (int)getpid()); return 0; }
+          int main(void) {
+            pid_t p = fork();
+            if (p == 0) { printf("C=%d\n", (int)getpid()); return 0; }
+            wait(NULL);
+            printf("OK %d\n", (int)getpid());
+            return 0;
+          }
           SANITY
-          chroot "$R" /usr/bin/tcc -Wall -o /tmp/sanity /tmp/sanity.c /opt/sg_unbuf.c -lm -lpthread
-          chroot "$R" /tmp/sanity
-          rm -f "$R/tmp/sanity.c" "$R/tmp/sanity"
+          chroot "$R" /usr/bin/tcc -Wall -o /tmp/work/sanity /tmp/work/sanity.c /opt/sg_unbuf.c -lm -lpthread
+          chroot "$R" /bin/timeout -k 1 15 /usr/bin/sg-exec /tmp/work/sanity
+          rm -rf "$R/tmp/work"
 
           cd "$R"
           find . | sort | cpio -o -H newc --owner=0:0 2>/dev/null | gzip -9 > /out/initramfs.cpio.gz
@@ -461,6 +470,18 @@ jobs:
           }`);
           console.log("T1 fork:", r1);
           if (r1.exitCode !== 0 || !r1.stdout.includes("CHILD pid=") || !r1.stdout.includes("PARENT pid=")) {
+            const diag = await runC("diag", `
+            #include <stdio.h>
+            #include <unistd.h>
+            int main(void) {
+              fprintf(stderr, "DIAG pid=%d uid=%d\\n", (int)getpid(), (int)getuid());
+              FILE *f = fopen("/proc/tty/driver/serial", "r");
+              if (f) { char b[512]; size_t n = fread(b, 1, sizeof(b)-1, f); b[n]=0; fprintf(stderr, "SERIAL:\\n%s\\n", b); fclose(f); }
+              FILE *i = fopen("/proc/interrupts", "r");
+              if (i) { char b[512]; size_t n = fread(b, 1, sizeof(b)-1, i); b[n]=0; fprintf(stderr, "IRQS:\\n%s\\n", b); fclose(i); }
+              return 0;
+            }`);
+            console.log("DIAG:", diag);
             throw new Error("T1 fork failed");
           }
 
