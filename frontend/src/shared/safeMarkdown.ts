@@ -55,6 +55,24 @@ function hasItalianProseOutsideQuotes(input: string): boolean {
   return ITALIAN_PROSE_WORD_RE.test(unquoted);
 }
 
+function isCssDeclarationList(s: string): boolean {
+  if (s.includes("{") || s.includes("}")) return false;
+  const hasTrailingSemi = s.endsWith(";");
+  const parts = s.split(";").map((part) => part.trim());
+  if (hasTrailingSemi) parts.pop();
+  if (parts.length === 0) return false;
+  let hasHyphenatedProp = false;
+  for (const decl of parts) {
+    const colonIdx = decl.indexOf(":");
+    if (colonIdx <= 0) return false;
+    const prop = decl.slice(0, colonIdx);
+    const val = decl.slice(colonIdx + 1).trim();
+    if (!/^[a-z][a-z-]*$/.test(prop) || !val) return false;
+    if (prop.includes("-")) hasHyphenatedProp = true;
+  }
+  return hasTrailingSemi || hasHyphenatedProp;
+}
+
 /**
  * Detects closed-question options (inline mode) whose entire content is an
  * unambiguous code snippet in any of SafeGrade's 9 languages, so they render
@@ -105,10 +123,7 @@ export function isWholeCodeOption(raw: string): boolean {
   if (/^[.#@a-zA-Z*][^{}\n]{0,60}\{[^{}\n]*\}$/.test(s)) {
     return true;
   }
-  if (
-    /^(?:[a-z]+-[a-z-]+:\s*[^;{}]+;?\s*)+$/.test(s) ||
-    /^(?:[a-z][a-z-]*:\s*[^;{}]+;\s*)+$/.test(s)
-  ) {
+  if (isCssDeclarationList(s)) {
     return true;
   }
   if (
@@ -190,9 +205,13 @@ function matchInlineCodeToken(src: string): string | null {
   let m = src.match(/^<\?(?:php\b|=)[^\n]*?\?>/);
   if (m) return m[0];
 
-  // 2. HTML/XML comments: `<!-- ... -->`
-  m = src.match(/^<!--[^\n]*?-->/);
-  if (m) return m[0];
+  // 2. HTML/XML comments: `<!-- ... -->` (linear scan; handles both single- and multi-line comments)
+  if (src.startsWith("<!--")) {
+    const endIdx = src.indexOf("-->", 4);
+    if (endIdx !== -1) {
+      return src.slice(0, endIdx + 3);
+    }
+  }
 
   // 3. C / C++ / C POSIX `#include <...>` or `#include "..."`
   m = src.match(/^#include\s+(?:<[A-Za-z0-9_./+-]+>|"[^"\n]+")/);

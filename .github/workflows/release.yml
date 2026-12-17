@@ -82,10 +82,20 @@ jobs:
       - name: Fetch & verify cloudflared sidecar (SHA-256)
         run: npm run fetch:cloudflared
 
-      - name: Typecheck & test markdown
+      - name: Typecheck, test markdown & build frontend bundles
         run: |
           npm run typecheck
           npm run test:markdown
+          npm run build:all
+
+      - name: Verify zero sourcemaps in dist
+        shell: pwsh
+        run: |
+          $maps = Get-ChildItem -Path dist -Recurse -Filter "*.map" -ErrorAction SilentlyContinue
+          if ($maps) {
+            Write-Error "Trovati file .map in dist/: $($maps.FullName -join ', ')"
+            exit 1
+          }
 
       - name: Run Rust unit & integration tests on Windows (release profile)
         working-directory: src-tauri
@@ -102,15 +112,6 @@ jobs:
             exit 1
           }
           npx tauri build --bundles nsis
-
-      - name: Verify zero sourcemaps in dist
-        shell: pwsh
-        run: |
-          $maps = Get-ChildItem -Path dist -Recurse -Filter "*.map" -ErrorAction SilentlyContinue
-          if ($maps) {
-            Write-Error "Trovati file .map in dist/: $($maps.FullName -join ', ')"
-            exit 1
-          }
 
       - name: Stage Windows release artifact
         shell: pwsh
@@ -184,10 +185,18 @@ jobs:
       - name: Fetch & verify cloudflared sidecars (macOS arm64 + x86_64 + lipo)
         run: node scripts/fetch-cloudflared.mjs --target darwin-universal
 
-      - name: Typecheck & test markdown
+      - name: Typecheck, test markdown & build frontend bundles
         run: |
           npm run typecheck
           npm run test:markdown
+          npm run build:all
+
+      - name: Verify zero sourcemaps in dist
+        run: |
+          if find dist -name "*.map" | grep -q .; then
+            echo "Errore: trovati file .map in dist/"
+            exit 1
+          fi
 
       - name: Run Rust unit & integration tests on macOS (aarch64 release profile)
         working-directory: src-tauri
@@ -199,10 +208,6 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           npx tauri build --target universal-apple-darwin --bundles app
-          if find dist -name "*.map" | grep -q .; then
-            echo "Errore: trovati file .map in dist/"
-            exit 1
-          fi
           APP_DIR="src-tauri/target/universal-apple-darwin/release/bundle/macos"
           APP_PATH="${APP_DIR}/SafeGrade.app"
           test -d "${APP_PATH}"
@@ -305,10 +310,18 @@ jobs:
       - name: Fetch & verify cloudflared sidecar (SHA-256)
         run: npm run fetch:cloudflared
 
-      - name: Typecheck & test markdown
+      - name: Typecheck, test markdown & build frontend bundles
         run: |
           npm run typecheck
           npm run test:markdown
+          npm run build:all
+
+      - name: Verify zero sourcemaps in dist
+        run: |
+          if find dist -name "*.map" | grep -q .; then
+            echo "Errore: trovati file .map in dist/"
+            exit 1
+          fi
 
       - name: Run Rust unit & integration tests on Linux (release profile)
         working-directory: src-tauri
@@ -321,10 +334,6 @@ jobs:
         run: |
           test -x "src-tauri/binaries/cloudflared-x86_64-unknown-linux-gnu"
           npx tauri build --bundles deb,appimage
-          if find dist -name "*.map" | grep -q .; then
-            echo "Errore: trovati file .map in dist/"
-            exit 1
-          fi
 
       - name: Stage Linux release artifacts
         run: |

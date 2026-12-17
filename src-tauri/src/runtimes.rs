@@ -759,9 +759,6 @@ mod tests {
 
     #[test]
     fn test_runtime_manifest_blocks_path_traversal_and_symlinks() {
-        let dir = tempfile::tempdir().unwrap();
-        let dirs = RuntimeDirs::new(dir.path(), None);
-
         // Allowlist blocks traversal, rooted paths, backslashes, .map, and unknown names.
         for bad in [
             "../safegrade.db",
@@ -783,6 +780,8 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::symlink;
+            let dir = tempfile::tempdir().unwrap();
+            let dirs = RuntimeDirs::new(dir.path(), None);
             let secret = dir.path().join("safegrade.db");
             std::fs::write(&secret, b"SECRET_PIN_1234").unwrap();
             let qjs_dir = dirs.user_runtimes_dir.join("quickjs");

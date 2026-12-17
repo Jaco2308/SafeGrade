@@ -79,6 +79,18 @@ const cases = [
     expected: "<code>list-style-type: none;</code>",
   },
   {
+    name: "HTML/CSS: multi-declaration CSS option renders cohesive <code> linearly (ReDoS-safe)",
+    inline: true,
+    input: "color: red; margin: 0 auto;",
+    expected: "<code>color: red; margin: 0 auto;</code>",
+  },
+  {
+    name: "Security: CodeQL ReDoS witness finishes linearly without backtracking",
+    inline: true,
+    input: "a:" + " :;a:".repeat(40),
+    expected: "a:" + " :;a:".repeat(40),
+  },
+  {
     name: "HTML/CSS: CSS selector with combinator auto-renders <code>",
     inline: true,
     input: "ul > li:first-child",

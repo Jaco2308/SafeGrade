@@ -10,7 +10,7 @@ All notable changes to **SafeGrade** are documented in this file.
   - Added automatic monospace `<code>` chip styling (`isWholeCodeOption` + `autoCode`) for code options and inline code tokens across all 9 SafeGrade languages without altering Italian prose or double-wrapping existing backticks.
 - **HiDPI Code Canvas (`CodeBlockCanvas.tsx`):** added syntax highlighting for multi-line block comments (`/* ... */`, `<!-- ... -->`) and C/C++/C POSIX preprocessor directives (`#include`, `#define`).
 - **AI Prompt Formatting (`ai_author.rs`):** reinforced formatting rules for backticks and fenced code blocks across all 9 languages (including closed options and `c_posix` imports).
-- **CI & Release Speed (`.github/workflows/release.yml`, `ci.yml`):** added automated 42-case 9-language Markdown regression suite (`npm run test:markdown`), eliminated duplicate Vite bundle builds across all 3 platforms, and aligned macOS release tests to `--target aarch64-apple-darwin` to avoid redundant Rust recompilation.
+- **CI & Release Speed (`.github/workflows/release.yml`, `ci.yml`):** added automated 44-case 9-language Markdown regression suite (`npm run test:markdown`), aligned macOS release tests to `--target aarch64-apple-darwin` to avoid redundant Rust recompilation, and hardened `safeMarkdown.ts` / `grading.rs` tests against CodeQL ReDoS and static-nonce alerts.
 
 ## [0.4.2] - 2026-12-17
 
