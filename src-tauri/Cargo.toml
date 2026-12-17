@@ -1,6 +1,6 @@
 [package]
 name = "safegrade"
-version = "0.4.2"
+version = "0.4.3"
 description = "SafeGrade — Gestione verifiche scolastiche in laboratorio"
 authors = ["SafeGrade"]
 license = "GPL-3.0-only"

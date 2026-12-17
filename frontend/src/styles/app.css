@@ -1089,9 +1089,14 @@ html[data-platform="other"] .topbar {
   border-radius: var(--radius-chip);
 }
 
+.markdown-inline {
+  overflow-wrap: break-word;
+}
+
 .markdown-body code,
 .markdown-inline code {
   padding-inline: var(--space-2xs);
+  overflow-wrap: anywhere;
 }
 
 .markdown-body pre {
@@ -1104,6 +1109,7 @@ html[data-platform="other"] .topbar {
   border: none;
   padding: 0;
   background: transparent;
+  overflow-wrap: normal;
 }
 
 .code-shell {

@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import DOMPurify from "dompurify";
-import { marked } from "marked";
 import { CodeBlockCanvas } from "./CodeBlockCanvas";
+import { renderSafeMarkdownHtml } from "./safeMarkdown";
 
 interface MarkdownViewProps {
   markdown: string;
@@ -138,28 +138,18 @@ export function MarkdownView({
 
   const sanitizedHtml = useMemo(() => {
     if (!inline && renderCodeAsImage) return "";
-    const rendered = inline
-      ? marked.parseInline(prepared, { async: false, gfm: true })
-      : marked.parse(prepared, {
-          async: false,
-          gfm: true,
-          breaks: true,
-        });
-    return sanitizeHtml(typeof rendered === "string" ? rendered : "");
+    const rendered = renderSafeMarkdownHtml(prepared, inline);
+    return sanitizeHtml(rendered);
   }, [prepared, inline, renderCodeAsImage]);
 
   const segments = useMemo(() => {
     if (inline || !renderCodeAsImage) return null;
     return splitFencedCodeSegments(prepared).map((seg) => {
       if (seg.kind === "code") return seg;
-      const rendered = marked.parse(seg.content, {
-        async: false,
-        gfm: true,
-        breaks: true,
-      });
+      const rendered = renderSafeMarkdownHtml(seg.content, false);
       return {
         kind: "html" as const,
-        html: sanitizeHtml(typeof rendered === "string" ? rendered : ""),
+        html: sanitizeHtml(rendered),
       };
     });
   }, [prepared, inline, renderCodeAsImage]);

@@ -84,19 +84,103 @@ const KEYWORDS = new Set([
   "struct",
 ]);
 
-function tokenizeLine(line: string, language: string): Token[] {
+type BlockCommentMode = null | "c" | "html";
+
+function tokenizeLine(
+  line: string,
+  language: string,
+  initialComment: BlockCommentMode = null
+): { tokens: Token[]; nextComment: BlockCommentMode } {
   const tokens: Token[] = [];
   const lowerLang = language.toLowerCase();
   const hashComment =
     lowerLang === "python" || lowerLang === "py" || lowerLang === "php";
   const dashComment = lowerLang === "sql";
+  const slashLineComment =
+    lowerLang !== "python" &&
+    lowerLang !== "py" &&
+    lowerLang !== "sql" &&
+    lowerLang !== "css";
+  const cBlockComment = lowerLang !== "python" && lowerLang !== "py";
+  const htmlBlockComment =
+    lowerLang === "html" ||
+    lowerLang === "html_css" ||
+    lowerLang === "xml" ||
+    lowerLang === "php";
+  const cPreprocessor =
+    lowerLang === "c" ||
+    lowerLang === "cpp" ||
+    lowerLang === "c++" ||
+    lowerLang === "c_posix" ||
+    lowerLang === "h" ||
+    lowerLang === "hpp";
 
+  let blockComment: BlockCommentMode = initialComment;
   let i = 0;
   const n = line.length;
   while (i < n) {
+    // Continuation of a multi-line block comment
+    if (blockComment === "c") {
+      const end = line.indexOf("*/", i);
+      if (end === -1) {
+        tokens.push({ text: line.slice(i), kind: "comment" });
+        break;
+      }
+      tokens.push({ text: line.slice(i, end + 2), kind: "comment" });
+      i = end + 2;
+      blockComment = null;
+      continue;
+    }
+    if (blockComment === "html") {
+      const end = line.indexOf("-->", i);
+      if (end === -1) {
+        tokens.push({ text: line.slice(i), kind: "comment" });
+        break;
+      }
+      tokens.push({ text: line.slice(i, end + 3), kind: "comment" });
+      i = end + 3;
+      blockComment = null;
+      continue;
+    }
+
+    // Start of C / CSS / Java / JS / PHP / SQL block comment (`/* ... */`)
+    if (cBlockComment && line[i] === "/" && line[i + 1] === "*") {
+      const end = line.indexOf("*/", i + 2);
+      if (end === -1) {
+        tokens.push({ text: line.slice(i), kind: "comment" });
+        blockComment = "c";
+        break;
+      }
+      tokens.push({ text: line.slice(i, end + 2), kind: "comment" });
+      i = end + 2;
+      continue;
+    }
+
+    // Start of HTML / XML / PHP block comment (`<!-- ... -->`)
+    if (htmlBlockComment && line.startsWith("<!--", i)) {
+      const end = line.indexOf("-->", i + 4);
+      if (end === -1) {
+        tokens.push({ text: line.slice(i), kind: "comment" });
+        blockComment = "html";
+        break;
+      }
+      tokens.push({ text: line.slice(i, end + 3), kind: "comment" });
+      i = end + 3;
+      continue;
+    }
+
+    // C / C++ / C POSIX preprocessor directives (`#include`, `#define`, ...)
+    if (cPreprocessor && line[i] === "#") {
+      let j = i + 1;
+      while (j < n && /[A-Za-z_]/.test(line[j])) j += 1;
+      tokens.push({ text: line.slice(i, j), kind: j > i + 1 ? "kw" : "plain" });
+      i = j;
+      continue;
+    }
+
     // Line comments
     if (
-      (line[i] === "/" && line[i + 1] === "/") ||
+      (slashLineComment && line[i] === "/" && line[i + 1] === "/") ||
       (hashComment && line[i] === "#") ||
       (dashComment && line[i] === "-" && line[i + 1] === "-")
     ) {
@@ -151,17 +235,14 @@ function tokenizeLine(line: string, language: string): Token[] {
 
     // Plain character run
     let j = i + 1;
-    while (
-      j < n &&
-      !/[A-Za-z0-9_"'`/#-]/.test(line[j])
-    ) {
+    while (j < n && !/[A-Za-z0-9_"'`/#<-]/.test(line[j])) {
       j += 1;
     }
     tokens.push({ text: line.slice(i, j), kind: "plain" });
     i = j;
   }
 
-  return tokens;
+  return { tokens, nextComment: blockComment };
 }
 
 function readThemePalette() {
@@ -284,6 +365,7 @@ export function CodeBlockCanvas({ code, language = "" }: CodeBlockCanvasProps) {
     ctx.stroke();
 
     ctx.font = fontSpec;
+    let blockComment: BlockCommentMode = null;
     for (let idx = 0; idx < lines.length; idx += 1) {
       const y = headerH + padY + idx * lineHeight + lineHeight / 2;
       const lineNum = String(idx + 1);
@@ -292,7 +374,12 @@ export function CodeBlockCanvas({ code, language = "" }: CodeBlockCanvasProps) {
       ctx.fillText(lineNum, gutterWidth - 10 - numWidth, y);
 
       const expanded = lines[idx].replace(/\t/g, "    ");
-      const tokens = tokenizeLine(expanded, language);
+      const { tokens, nextComment } = tokenizeLine(
+        expanded,
+        language,
+        blockComment
+      );
+      blockComment = nextComment;
       let cursorX = gutterWidth + padX;
       for (const tok of tokens) {
         ctx.fillStyle =

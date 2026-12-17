@@ -1665,7 +1665,8 @@ pub async fn parse_document_with_ai(
          - Estrai TUTTE le domande presenti senza inventare domande inesistenti.\n\
          - Per domande a scelta multipla (q_type=\"closed\"): popola options e correct_option_indices (0-based), lascia rubric_criteria=[] e code_language=null.\n\
          - Per domande aperte (q_type=\"open\"): options=[], correct_option_indices=[], code_language=null, aggiungi rubric_criteria se deducibili dal documento.\n\
-         - Per esercizi di programmazione (q_type=\"code\"): imposta code_language tra python|c|cpp|java|javascript|sql|php|html_css, starter_code solo se presente nel testo, reference_solution e rubric_criteria se presenti.\n\
+         - Per esercizi di programmazione (q_type=\"code\"): imposta code_language tra python|c|cpp|c_posix|java|javascript|sql|php|html_css, starter_code solo se presente nel testo, reference_solution e rubric_criteria se presenti.\n\
+         - FORMATTAZIONE CODICE: in prompt_md e options racchiudi sempre tra backtick inline (`...`) tag HTML/XML (`<br>`, `<pre>`), snippet PHP (`<?php ... ?>`), header C/C++/POSIX (`#include <stdio.h>`), generics (`ArrayList<String>`, `std::vector<int>`) ed espressioni brevi (doppi backtick `` ... `` se il codice contiene un backtick); per codice su più righe in prompt_md usa blocchi recintati ```linguaggio.\n\
          - Rispondi SOLO con JSON valido conforme allo schema."
     );
 
@@ -1891,6 +1892,7 @@ pub async fn generate_exam_with_ai(
          {}\n\
          - Criteri di valutazione parziali (rubric_criteria con somma uguale a max_points) per domande aperte e codice: {}.\n\
          - Soluzioni di riferimento (reference_solution): {}.\n\
+         - FORMATTAZIONE CODICE (TUTTI I LINGUAGGI): in tracce (`prompt_md`) e opzioni (`options`), racchiudi SEMPRE tra backtick inline (`...`) tag HTML/XML (`<br>`, `<pre>`), snippet PHP (`<?php ... ?>`), header C/C++/POSIX (`#include <stdio.h>`, `#include <unistd.h>`), tipi generici/template (`ArrayList<String>`, `std::vector<int>`), identificatori dunder (`__init__`, `__LINE__`) e brevi espressioni/query (`2**3`, `SELECT *`). Se il frammento stesso contiene un backtick (es. template literal JS o identificatori MySQL), usa doppi backtick (`` ... ``). Per blocchi di codice su più righe in `prompt_md` usa SEMPRE recinti Markdown con il linguaggio (```html, ```c, ```cpp, ```python, ```java, ```php, ```sql, ```javascript).\n\
          - Sii chiaro e conciso (tracce, rubriche e soluzioni essenziali, senza prolissità) così da generare integralmente TUTTE le domande e TUTTE le varianti richieste di ogni sezione (`closed_questions`, `open_questions`, `code_questions`) senza alcuna omissione.\n\
          - Basati prioritariamente sul materiale didattico fornito se presente.\n\
          - Rispondi ESCLUSIVAMENTE con JSON valido conforme allo schema.",

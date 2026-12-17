@@ -2,6 +2,16 @@
 
 All notable changes to **SafeGrade** are documented in this file.
 
+## [0.4.3] - 2026-12-17
+
+### Changed & Fixed
+- **Cross-Language Safe Code Rendering (`safeMarkdown.ts`, `MarkdownView.tsx`):**
+  - Prevented raw HTML/XML/PHP/generic tags (`<pre>`, `<p>`, `<br>`, `<hr>`, `<input>`, `<?php ... ?>`, `#include <stdio.h>`, `#include <unistd.h>`, `std::vector<int>`, `ArrayList<String>`, `<tabella>`), HTML entities (`&nbsp;`, `&lt;`, `&copy;`), block comments (`/* ... */`), dunders (`__init__`, `__LINE__`, `__construct`), and intraword math/pointer operators (`a*b`, `2**3`, `*p`) from disappearing or being mangled as live HTML or Markdown emphasis across student preview, live SEB exams, and grading (`I8`).
+  - Added automatic monospace `<code>` chip styling (`isWholeCodeOption` + `autoCode`) for code options and inline code tokens across all 9 SafeGrade languages without altering Italian prose or double-wrapping existing backticks.
+- **HiDPI Code Canvas (`CodeBlockCanvas.tsx`):** added syntax highlighting for multi-line block comments (`/* ... */`, `<!-- ... -->`) and C/C++/C POSIX preprocessor directives (`#include`, `#define`).
+- **AI Prompt Formatting (`ai_author.rs`):** reinforced formatting rules for backticks and fenced code blocks across all 9 languages (including closed options and `c_posix` imports).
+- **CI & Release Speed (`.github/workflows/release.yml`, `ci.yml`):** added automated 42-case 9-language Markdown regression suite (`npm run test:markdown`), eliminated duplicate Vite bundle builds across all 3 platforms, and aligned macOS release tests to `--target aarch64-apple-darwin` to avoid redundant Rust recompilation.
+
 ## [0.4.2] - 2026-12-17
 
 ### Added

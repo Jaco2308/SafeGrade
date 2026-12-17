@@ -76,9 +76,10 @@ jobs:
       - name: Fetch & verify bundled WASM runtimes + cloudflared (SHA-256)
         run: npm run fetch:deps
 
-      - name: Typecheck & build frontend bundles
+      - name: Typecheck, test markdown & build frontend bundles
         run: |
           npm run typecheck
+          npm run test:markdown
           npm run build:all
 
       - name: Verify zero sourcemaps in dist (Unix)

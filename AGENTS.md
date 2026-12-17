@@ -1,6 +1,6 @@
 # SafeGrade — Guida Operativa per Agenti AI e Sviluppatori (`AGENTS.md`)
 
-> **Leggi questo file per primo in ogni nuova sessione.** Contiene l’intero contesto operativo, l’architettura reale, i vincoli inderogabili e i comandi verificati di **SafeGrade** (`v0.4.2`). Per i dettagli interni vedi [ARCHITECTURE.md](./ARCHITECTURE.md) e [THREAT-MODEL.md](./THREAT-MODEL.md).
+> **Leggi questo file per primo in ogni nuova sessione.** Contiene l’intero contesto operativo, l’architettura reale, i vincoli inderogabili e i comandi verificati di **SafeGrade** (`v0.4.3`). Per i dettagli interni vedi [ARCHITECTURE.md](./ARCHITECTURE.md) e [THREAT-MODEL.md](./THREAT-MODEL.md).
 
 ---
 
@@ -171,13 +171,13 @@ Output: `src-tauri/target/release/bundle/macos/SafeGrade.app`.
 ### Pubblicare un aggiornamento sincronizzato macOS Universal + Windows + Linux su GitHub
 ```bash
 # Assicurati prima di aver committato tutte le modifiche su main:
-./scripts/release.sh 0.4.2
+./scripts/release.sh 0.4.3
 ```
 Lo script aggiorna le versioni, esegue il gate completo, fa push su `origin` (`Jaco2308/SafeGrade`, pubblica) e `private` (`Jaco2308/SafeGrade-private`, backup) e avvia `release.yml` su `main` (`target=all`, con firma Ed25519 `latest.json`, `SHA256SUMS.txt` e attestazioni SLSA). Per specchiare anche gli asset binari della Release su `SafeGrade-private` senza consumare minuti CI privati, scaricali con `gh release download vX.Y.Z --repo Jaco2308/SafeGrade` e caricali con `gh release create vX.Y.Z ... --repo Jaco2308/SafeGrade-private`.
 
 Oppure build mirata manuale da GitHub Actions (es. solo Windows):
 ```bash
-gh workflow run release.yml --ref main -f target=windows -f release_tag=v0.4.2
+gh workflow run release.yml --ref main -f target=windows -f release_tag=v0.4.3
 gh run watch
 ```
 
