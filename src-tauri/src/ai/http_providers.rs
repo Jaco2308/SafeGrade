@@ -37,12 +37,16 @@ pub const FALLBACK_ANTHROPIC_API_MODELS: &[&str] = &[
 ];
 
 /// Recursively normalizes a JSON Schema for OpenAI Strict Structured Outputs
-/// (`additionalProperties: false` and all object properties listed in `required`).
+/// (`additionalProperties: false`, all object properties in `required`, and stripping keywords
+/// rejected by OpenAI `strict: true` / Codex `--output-schema` such as `minItems`/`maxItems`).
 pub fn prepare_openai_strict_schema(schema: &serde_json::Value) -> serde_json::Value {
     match schema {
         serde_json::Value::Object(map) => {
             let mut out = serde_json::Map::new();
             for (k, v) in map {
+                if matches!(k.as_str(), "minItems" | "maxItems" | "minimum" | "maximum") {
+                    continue;
+                }
                 if k == "properties" {
                     if let Some(props) = v.as_object() {
                         let mut new_props = serde_json::Map::new();
@@ -81,9 +85,108 @@ pub fn prepare_openai_strict_schema(schema: &serde_json::Value) -> serde_json::V
     }
 }
 
-/// Strips JSON Schema fields rejected by Gemini's `responseJsonSchema` / `responseSchema` if any.
-fn prepare_gemini_schema(schema: &serde_json::Value) -> serde_json::Value {
-    schema.clone()
+/// Normalizes a JSON Schema for Google Gemini `responseJsonSchema` / `responseSchema`:
+/// converts `type: ["T", "null"]` unions into `type: "T", nullable: true`, drops `null`
+/// entries from `enum`, and replaces integer `enum` arrays with `minimum`/`maximum`.
+pub fn prepare_gemini_schema(schema: &serde_json::Value) -> serde_json::Value {
+    match schema {
+        serde_json::Value::Object(map) => {
+            let mut out = serde_json::Map::new();
+            let mut nullable = false;
+            let mut primary_type: Option<String> = None;
+
+            if let Some(t) = map.get("type") {
+                if let Some(arr) = t.as_array() {
+                    for item in arr {
+                        match item.as_str() {
+                            Some("null") => nullable = true,
+                            Some(other) if primary_type.is_none() => {
+                                primary_type = Some(other.to_string());
+                            }
+                            _ => {}
+                        }
+                    }
+                } else if let Some(s) = t.as_str() {
+                    primary_type = Some(s.to_string());
+                }
+            }
+
+            for (k, v) in map {
+                if k == "type" {
+                    if let Some(ref pt) = primary_type {
+                        out.insert("type".to_string(), serde_json::Value::String(pt.clone()));
+                    } else {
+                        out.insert(k.clone(), v.clone());
+                    }
+                    continue;
+                }
+                if k == "enum" {
+                    if let Some(arr) = v.as_array() {
+                        if primary_type.as_deref() == Some("integer") {
+                            let nums: Vec<i64> = arr.iter().filter_map(|x| x.as_i64()).collect();
+                            if let (Some(&min_v), Some(&max_v)) =
+                                (nums.iter().min(), nums.iter().max())
+                            {
+                                out.insert("minimum".to_string(), serde_json::json!(min_v));
+                                out.insert("maximum".to_string(), serde_json::json!(max_v));
+                            }
+                            continue;
+                        }
+                        let cleaned: Vec<serde_json::Value> =
+                            arr.iter().filter(|x| !x.is_null()).cloned().collect();
+                        if !cleaned.is_empty() {
+                            out.insert("enum".to_string(), serde_json::Value::Array(cleaned));
+                        }
+                        continue;
+                    }
+                }
+                if k == "properties" {
+                    if let Some(props) = v.as_object() {
+                        let mut new_props = serde_json::Map::new();
+                        for (pk, pv) in props {
+                            new_props.insert(pk.clone(), prepare_gemini_schema(pv));
+                        }
+                        out.insert(k.clone(), serde_json::Value::Object(new_props));
+                        continue;
+                    }
+                }
+                if k == "items" {
+                    out.insert(k.clone(), prepare_gemini_schema(v));
+                    continue;
+                }
+                out.insert(k.clone(), v.clone());
+            }
+
+            if nullable {
+                out.insert("nullable".to_string(), serde_json::Value::Bool(true));
+            }
+            serde_json::Value::Object(out)
+        }
+        serde_json::Value::Array(arr) => {
+            serde_json::Value::Array(arr.iter().map(prepare_gemini_schema).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+fn enrich_system_with_schema_and_skeleton(
+    system_msg: &str,
+    schema: &serde_json::Value,
+    skeleton_hint: Option<&str>,
+    include_full_schema: bool,
+) -> String {
+    let mut out = system_msg.to_string();
+    if include_full_schema {
+        if let Ok(compact) = serde_json::to_string(schema) {
+            out.push_str("\n\nSCHEMA JSON OBBLIGATORIO (rispondi SOLO con JSON valido):\n");
+            out.push_str(&compact);
+        }
+    }
+    if let Some(skel) = skeleton_hint.map(str::trim).filter(|s| !s.is_empty()) {
+        out.push_str("\n\nESEMPIO STRUTTURA JSON:\n");
+        out.push_str(skel);
+    }
+    out
 }
 
 async fn send_cancellable(
@@ -148,6 +251,35 @@ pub fn extract_openai_chat_text(body: &serde_json::Value) -> Result<String, AppE
     Ok(content.to_string())
 }
 
+pub fn extract_openai_responses_text(body: &serde_json::Value) -> Result<String, AppError> {
+    if let Some(txt) = body
+        .get("output_text")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Ok(txt.to_string());
+    }
+    let mut out = String::new();
+    if let Some(items) = body.get("output").and_then(|v| v.as_array()) {
+        for item in items {
+            if let Some(contents) = item.get("content").and_then(|v| v.as_array()) {
+                for part in contents {
+                    if let Some(txt) = part.get("text").and_then(|v| v.as_str()) {
+                        out.push_str(txt);
+                    }
+                }
+            }
+        }
+    }
+    if out.trim().is_empty() {
+        return Err(AppError::Internal(
+            "Risposta OpenAI Responses API priva di contenuto testuale.".to_string(),
+        ));
+    }
+    Ok(out)
+}
+
 pub fn extract_anthropic_tool_json(body: &serde_json::Value) -> Result<String, AppError> {
     let blocks = body
         .get("content")
@@ -178,12 +310,15 @@ pub fn extract_anthropic_tool_json(body: &serde_json::Value) -> Result<String, A
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn call_gemini_api(
     model: &str,
     api_key: &str,
     schema: &serde_json::Value,
+    json_skeleton_hint: Option<&str>,
     system_msg: &str,
     user_msg: &str,
+    allow_web_search: bool,
     cancel: &CancellationToken,
 ) -> Result<String, AppError> {
     let safe_model = validate_model_slug(if model.trim().is_empty() {
@@ -197,9 +332,13 @@ pub async fn call_gemini_api(
     let validated = validate_ai_endpoint_url(&endpoint, true)?;
     let client = build_guarded_client(validated.is_loopback, 240)?;
 
-    let payload = serde_json::json!({
+    let gemini_schema = prepare_gemini_schema(schema);
+    let sys_with_skel =
+        enrich_system_with_schema_and_skeleton(system_msg, schema, json_skeleton_hint, false);
+
+    let mut payload = serde_json::json!({
         "system_instruction": {
-            "parts": [{ "text": system_msg }]
+            "parts": [{ "text": sys_with_skel }]
         },
         "contents": [
             {
@@ -209,10 +348,13 @@ pub async fn call_gemini_api(
         ],
         "generationConfig": {
             "responseMimeType": "application/json",
-            "responseJsonSchema": prepare_gemini_schema(schema),
+            "responseJsonSchema": gemini_schema,
             "temperature": 0.25
         }
     });
+    if allow_web_search {
+        payload["tools"] = serde_json::json!([{ "google_search": {} }]);
+    }
 
     // API key sent strictly via header (`x-goog-api-key`), never in URL query parameters (`I24`).
     let resp = send_cancellable(
@@ -228,20 +370,84 @@ pub async fn call_gemini_api(
 
     let status = resp.status();
     let text = read_bounded_response_text(resp, MAX_AI_RESPONSE_BYTES, Some(api_key)).await?;
-    if !status.is_success() {
-        return Err(format_http_error("Gemini API", status, &text, Some(api_key)));
+    if status.is_success() {
+        let parsed: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|e| AppError::Internal(format!("Risposta JSON Gemini API non valida: {e}")))?;
+        return extract_gemini_response_text(&parsed);
     }
-    let parsed: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|e| AppError::Internal(format!("Risposta JSON Gemini API non valida: {e}")))?;
-    extract_gemini_response_text(&parsed)
+
+    // Some Gemini model variants reject combining `google_search` + `responseJsonSchema` (or
+    // complex nested schemas) with HTTP 400; retry cleanly with schema & skeleton in system prompt.
+    if status == reqwest::StatusCode::BAD_REQUEST
+        || status == reqwest::StatusCode::UNPROCESSABLE_ENTITY
+    {
+        let fallback_sys =
+            enrich_system_with_schema_and_skeleton(system_msg, schema, json_skeleton_hint, true);
+        let mut fallback_payload = serde_json::json!({
+            "system_instruction": {
+                "parts": [{ "text": fallback_sys }]
+            },
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [{ "text": user_msg }]
+                }
+            ],
+            "generationConfig": if allow_web_search {
+                serde_json::json!({ "temperature": 0.25 })
+            } else {
+                serde_json::json!({
+                    "responseMimeType": "application/json",
+                    "temperature": 0.25
+                })
+            }
+        });
+        if allow_web_search {
+            fallback_payload["tools"] = serde_json::json!([{ "google_search": {} }]);
+        }
+        let resp2 = send_cancellable(
+            client
+                .post(&validated.normalized)
+                .header("x-goog-api-key", api_key)
+                .json(&fallback_payload)
+                .send(),
+            cancel,
+            Some(api_key),
+        )
+        .await?;
+        let status2 = resp2.status();
+        let text2 = read_bounded_response_text(resp2, MAX_AI_RESPONSE_BYTES, Some(api_key)).await?;
+        if status2.is_success() {
+            let parsed2: serde_json::Value = serde_json::from_str(&text2).map_err(|e| {
+                AppError::Internal(format!("Risposta JSON Gemini API non valida: {e}"))
+            })?;
+            return extract_gemini_response_text(&parsed2);
+        }
+        return Err(format_http_error(
+            "Gemini API",
+            status2,
+            &text2,
+            Some(api_key),
+        ));
+    }
+
+    Err(format_http_error(
+        "Gemini API",
+        status,
+        &text,
+        Some(api_key),
+    ))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn call_openai_api(
     model: &str,
     api_key: &str,
     schema: &serde_json::Value,
+    json_skeleton_hint: Option<&str>,
     system_msg: &str,
     user_msg: &str,
+    allow_web_search: bool,
     cancel: &CancellationToken,
 ) -> Result<String, AppError> {
     let safe_model = validate_model_slug(if model.trim().is_empty() {
@@ -249,14 +455,67 @@ pub async fn call_openai_api(
     } else {
         model
     })?;
+    let strict_schema = prepare_openai_strict_schema(schema);
+    let sys_with_skel =
+        enrich_system_with_schema_and_skeleton(system_msg, schema, json_skeleton_hint, false);
+
+    // When read-only web search is requested, use OpenAI's official Responses API with
+    // `web_search_preview`, falling back seamlessly to `/v1/chat/completions` if unsupported.
+    if allow_web_search {
+        let resp_url = validate_ai_endpoint_url("https://api.openai.com/v1/responses", true)?;
+        let resp_client = build_guarded_client(resp_url.is_loopback, 240)?;
+        let responses_payload = serde_json::json!({
+            "model": safe_model,
+            "instructions": sys_with_skel,
+            "input": user_msg,
+            "tools": [{ "type": "web_search_preview" }],
+            "text": {
+                "format": {
+                    "type": "json_schema",
+                    "name": "safegrade_structured_output",
+                    "strict": true,
+                    "schema": strict_schema
+                }
+            }
+        });
+        let resp = send_cancellable(
+            resp_client
+                .post(&resp_url.normalized)
+                .bearer_auth(api_key)
+                .json(&responses_payload)
+                .send(),
+            cancel,
+            Some(api_key),
+        )
+        .await?;
+        let status = resp.status();
+        let text = read_bounded_response_text(resp, MAX_AI_RESPONSE_BYTES, Some(api_key)).await?;
+        if status.is_success() {
+            let parsed: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
+                AppError::Internal(format!("Risposta JSON OpenAI Responses API non valida: {e}"))
+            })?;
+            return extract_openai_responses_text(&parsed);
+        }
+        if status != reqwest::StatusCode::BAD_REQUEST
+            && status != reqwest::StatusCode::NOT_FOUND
+            && status != reqwest::StatusCode::UNPROCESSABLE_ENTITY
+        {
+            return Err(format_http_error(
+                "OpenAI API",
+                status,
+                &text,
+                Some(api_key),
+            ));
+        }
+    }
+
     let validated = validate_ai_endpoint_url("https://api.openai.com/v1/chat/completions", true)?;
     let client = build_guarded_client(validated.is_loopback, 240)?;
 
-    let strict_schema = prepare_openai_strict_schema(schema);
     let payload = serde_json::json!({
         "model": safe_model,
         "messages": [
-            { "role": "system", "content": system_msg },
+            { "role": "system", "content": sys_with_skel },
             { "role": "user", "content": user_msg }
         ],
         "response_format": {
@@ -282,20 +541,68 @@ pub async fn call_openai_api(
 
     let status = resp.status();
     let text = read_bounded_response_text(resp, MAX_AI_RESPONSE_BYTES, Some(api_key)).await?;
-    if !status.is_success() {
-        return Err(format_http_error("OpenAI API", status, &text, Some(api_key)));
+    if status.is_success() {
+        let parsed: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|e| AppError::Internal(format!("Risposta JSON OpenAI API non valida: {e}")))?;
+        return extract_openai_chat_text(&parsed);
     }
-    let parsed: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|e| AppError::Internal(format!("Risposta JSON OpenAI API non valida: {e}")))?;
-    extract_openai_chat_text(&parsed)
+
+    if status == reqwest::StatusCode::BAD_REQUEST
+        || status == reqwest::StatusCode::UNPROCESSABLE_ENTITY
+    {
+        let fallback_sys =
+            enrich_system_with_schema_and_skeleton(system_msg, schema, json_skeleton_hint, true);
+        let fallback_payload = serde_json::json!({
+            "model": safe_model,
+            "messages": [
+                { "role": "system", "content": fallback_sys },
+                { "role": "user", "content": user_msg }
+            ],
+            "response_format": { "type": "json_object" }
+        });
+        let resp2 = send_cancellable(
+            client
+                .post(&validated.normalized)
+                .bearer_auth(api_key)
+                .json(&fallback_payload)
+                .send(),
+            cancel,
+            Some(api_key),
+        )
+        .await?;
+        let status2 = resp2.status();
+        let text2 = read_bounded_response_text(resp2, MAX_AI_RESPONSE_BYTES, Some(api_key)).await?;
+        if status2.is_success() {
+            let parsed2: serde_json::Value = serde_json::from_str(&text2).map_err(|e| {
+                AppError::Internal(format!("Risposta JSON OpenAI API non valida: {e}"))
+            })?;
+            return extract_openai_chat_text(&parsed2);
+        }
+        return Err(format_http_error(
+            "OpenAI API",
+            status2,
+            &text2,
+            Some(api_key),
+        ));
+    }
+
+    Err(format_http_error(
+        "OpenAI API",
+        status,
+        &text,
+        Some(api_key),
+    ))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn call_anthropic_api(
     model: &str,
     api_key: &str,
     schema: &serde_json::Value,
+    json_skeleton_hint: Option<&str>,
     system_msg: &str,
     user_msg: &str,
+    allow_web_search: bool,
     cancel: &CancellationToken,
 ) -> Result<String, AppError> {
     let safe_model = validate_model_slug(if model.trim().is_empty() {
@@ -306,22 +613,79 @@ pub async fn call_anthropic_api(
     let validated = validate_ai_endpoint_url("https://api.anthropic.com/v1/messages", true)?;
     let client = build_guarded_client(validated.is_loopback, 240)?;
 
+    let sys_with_skel =
+        enrich_system_with_schema_and_skeleton(system_msg, schema, json_skeleton_hint, false);
+    let emit_tool = serde_json::json!({
+        "name": "emit_safegrade_json",
+        "description": "Restituisce esclusivamente il risultato JSON strutturato conforme allo schema richiesto.",
+        "input_schema": schema
+    });
+
+    if allow_web_search {
+        let web_sys = format!(
+            "{sys_with_skel}\n\nSe necessario verifica rapidamente fonti citate tramite `web_search` (max 3 ricerche), poi invoca OBBLIGATORIAMENTE `emit_safegrade_json` con il JSON finale."
+        );
+        let web_payload = serde_json::json!({
+            "model": safe_model,
+            "max_tokens": 16384,
+            "temperature": 0.2,
+            "system": web_sys,
+            "messages": [
+                { "role": "user", "content": user_msg }
+            ],
+            "tools": [
+                {
+                    "type": "web_search_20250305",
+                    "name": "web_search",
+                    "max_uses": 5
+                },
+                emit_tool
+            ],
+            "tool_choice": {
+                "type": "auto"
+            }
+        });
+        let resp = send_cancellable(
+            client
+                .post(&validated.normalized)
+                .header("x-api-key", api_key)
+                .header("anthropic-version", "2023-06-01")
+                .json(&web_payload)
+                .send(),
+            cancel,
+            Some(api_key),
+        )
+        .await?;
+        let status = resp.status();
+        let text = read_bounded_response_text(resp, MAX_AI_RESPONSE_BYTES, Some(api_key)).await?;
+        if status.is_success() {
+            let parsed: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
+                AppError::Internal(format!("Risposta JSON Anthropic API non valida: {e}"))
+            })?;
+            return extract_anthropic_tool_json(&parsed);
+        }
+        if status != reqwest::StatusCode::BAD_REQUEST
+            && status != reqwest::StatusCode::UNPROCESSABLE_ENTITY
+        {
+            return Err(format_http_error(
+                "Anthropic API",
+                status,
+                &text,
+                Some(api_key),
+            ));
+        }
+    }
+
     // Uses forced tool-choice schema emission with zero host tools attached (`I13`).
     let payload = serde_json::json!({
         "model": safe_model,
         "max_tokens": 16384,
         "temperature": 0.2,
-        "system": system_msg,
+        "system": sys_with_skel,
         "messages": [
             { "role": "user", "content": user_msg }
         ],
-        "tools": [
-            {
-                "name": "emit_safegrade_json",
-                "description": "Restituisce esclusivamente il risultato JSON strutturato conforme allo schema richiesto.",
-                "input_schema": schema
-            }
-        ],
+        "tools": [emit_tool],
         "tool_choice": {
             "type": "tool",
             "name": "emit_safegrade_json"
@@ -357,13 +721,16 @@ pub async fn call_anthropic_api(
 
 /// Calls any OpenAI-compatible HTTP endpoint (Colibrì `coli`, LM Studio, `llama.cpp`, OpenRouter,
 /// Groq, Mistral, DeepSeek, or custom HTTPS/loopback server) with graceful schema fallback.
+#[allow(clippy::too_many_arguments)]
 pub async fn call_openai_compat(
     base_url: &str,
     model: &str,
     api_key: Option<&str>,
     schema: &serde_json::Value,
+    json_skeleton_hint: Option<&str>,
     system_msg: &str,
     user_msg: &str,
+    allow_web_search: bool,
     cancel: &CancellationToken,
 ) -> Result<String, AppError> {
     let clean_key = api_key.map(str::trim).filter(|s| !s.is_empty());
@@ -377,11 +744,18 @@ pub async fn call_openai_compat(
     let client = build_guarded_client(validated.is_loopback, 240)?;
 
     let strict_schema = prepare_openai_strict_schema(schema);
-    let primary_payload = serde_json::json!({
+    let sys_with_skel =
+        enrich_system_with_schema_and_skeleton(system_msg, schema, json_skeleton_hint, false);
+    let is_openrouter = validated
+        .normalized
+        .to_ascii_lowercase()
+        .contains("://openrouter.ai/");
+
+    let mut primary_payload = serde_json::json!({
         "model": safe_model,
         "temperature": 0.25,
         "messages": [
-            { "role": "system", "content": system_msg },
+            { "role": "system", "content": sys_with_skel },
             { "role": "user", "content": user_msg }
         ],
         "response_format": {
@@ -393,6 +767,9 @@ pub async fn call_openai_compat(
             }
         }
     });
+    if allow_web_search && is_openrouter {
+        primary_payload["plugins"] = serde_json::json!([{ "id": "web" }]);
+    }
 
     let mut req = client.post(&chat_url).json(&primary_payload);
     if let Some(k) = clean_key {
@@ -410,14 +787,12 @@ pub async fn call_openai_compat(
     }
 
     // Many local/open-source servers (e.g. older OpenAI-compat gateways) reject `json_schema`
-    // with 400/422; retry cleanly with `json_object` + explicit schema in system prompt.
+    // or `plugins` with 400/422; retry cleanly with `json_object` + explicit schema in system prompt.
     if status == reqwest::StatusCode::BAD_REQUEST
         || status == reqwest::StatusCode::UNPROCESSABLE_ENTITY
     {
-        let schema_str = serde_json::to_string(schema).unwrap_or_default();
-        let fallback_sys = format!(
-            "{system_msg}\n\nSCHEMA JSON OBBLIGATORIO (rispondi SOLO con JSON valido):\n{schema_str}"
-        );
+        let fallback_sys =
+            enrich_system_with_schema_and_skeleton(system_msg, schema, json_skeleton_hint, true);
         let fallback_payload = serde_json::json!({
             "model": safe_model,
             "temperature": 0.2,
@@ -602,9 +977,11 @@ mod tests {
         let raw = serde_json::json!({
             "type": "object",
             "properties": {
-                "points_awarded": { "type": "number" },
+                "points_awarded": { "type": "number", "minimum": 0 },
                 "criteria_breakdown": {
                     "type": "array",
+                    "minItems": 1,
+                    "maxItems": 4,
                     "items": {
                         "type": "object",
                         "properties": {
@@ -617,12 +994,38 @@ mod tests {
         });
         let strict = prepare_openai_strict_schema(&raw);
         assert_eq!(strict["additionalProperties"], false);
+        assert!(strict["properties"]["criteria_breakdown"].get("minItems").is_none());
+        assert!(strict["properties"]["criteria_breakdown"].get("maxItems").is_none());
+        assert!(strict["properties"]["points_awarded"].get("minimum").is_none());
         assert_eq!(
             strict["properties"]["criteria_breakdown"]["items"]["additionalProperties"],
             false
         );
         let req = strict["required"].as_array().unwrap();
         assert_eq!(req.len(), 2);
+    }
+
+    #[test]
+    fn test_prepare_gemini_schema_normalizes_nullable_and_integer_enums() {
+        let raw = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "starter_code": { "type": ["string", "null"] },
+                "correct_option_indices": {
+                    "type": "array",
+                    "items": { "type": "integer", "enum": [0, 1, 2, 3] }
+                }
+            },
+            "required": ["starter_code", "correct_option_indices"]
+        });
+        let gem = prepare_gemini_schema(&raw);
+        assert_eq!(gem["properties"]["starter_code"]["type"], "string");
+        assert_eq!(gem["properties"]["starter_code"]["nullable"], true);
+        let item = &gem["properties"]["correct_option_indices"]["items"];
+        assert_eq!(item["type"], "integer");
+        assert!(item.get("enum").is_none());
+        assert_eq!(item["minimum"], 0);
+        assert_eq!(item["maximum"], 3);
     }
 
     #[test]
@@ -641,6 +1044,17 @@ mod tests {
             "choices": [{ "message": { "content": "{\"ok\": true}" } }]
         });
         assert_eq!(extract_openai_chat_text(&openai).unwrap(), "{\"ok\": true}");
+
+        let openai_resp = serde_json::json!({
+            "output": [{
+                "type": "message",
+                "content": [{ "type": "output_text", "text": "{\"title\": \"HTML\"}" }]
+            }]
+        });
+        assert_eq!(
+            extract_openai_responses_text(&openai_resp).unwrap(),
+            "{\"title\": \"HTML\"}"
+        );
 
         let anthropic = serde_json::json!({
             "content": [{

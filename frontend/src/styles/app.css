@@ -254,8 +254,12 @@ html[data-platform="other"] .topbar {
   display: flex;
   flex-direction: column;
   gap: var(--space-2xs);
-  flex: 1 1 22rem;
   min-width: 0;
+}
+
+.view-header > .view-heading-group,
+.row-between > .view-heading-group {
+  flex: 1 1 22rem;
 }
 
 .view-heading-group h1,
@@ -638,11 +642,23 @@ html[data-platform="other"] .topbar {
   cursor: not-allowed;
 }
 
+.stepper-value {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  border-inline: var(--rule-hair) solid var(--color-rule);
+}
+
+.stepper-value--unit {
+  gap: var(--space-3xs);
+  padding-inline: var(--space-xs);
+}
+
 .stepper-input {
   width: 3.4rem;
   height: 100%;
   border: none;
-  border-inline: var(--rule-hair) solid var(--color-rule);
   background: transparent;
   color: var(--color-ink);
   text-align: center;
@@ -650,15 +666,25 @@ html[data-platform="other"] .topbar {
   outline: none;
 }
 
+.stepper-value--unit .stepper-input {
+  width: 2.5rem;
+  text-align: right;
+  padding-inline: 0;
+}
+
 .stepper--compact .stepper-input {
   width: 3rem;
 }
 
+.stepper--compact .stepper-value--unit .stepper-input {
+  width: 2.25rem;
+}
+
 .stepper-suffix {
-  padding-inline: var(--space-xs);
   font-size: var(--text-xs);
   color: var(--color-muted);
   user-select: none;
+  flex-shrink: 0;
 }
 
 .stepper-trio {
@@ -1234,7 +1260,7 @@ html[data-platform="other"] .topbar {
 .editor-header-stack {
   display: flex;
   flex-direction: column;
-  gap: var(--space-md);
+  gap: var(--space-sm);
 }
 
 .editor-toolbar-row {

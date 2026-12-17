@@ -6,11 +6,14 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
 } from "react";
+import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { check as checkAppUpdate } from "@tauri-apps/plugin-updater";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { check as checkAppUpdate, type Update } from "@tauri-apps/plugin-updater";
 import {
   ClipboardCheck,
+  Download,
   FileText,
   Menu,
   Monitor,
@@ -21,7 +24,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { api } from "./api";
+import { api, getErrorMessage } from "./api";
 import { ClassesView } from "./views/ClassesView";
 import { ExamsView } from "./views/ExamsView";
 import { GradingView } from "./views/GradingView";
@@ -79,7 +82,13 @@ export function App() {
   const [activeSession, setActiveSession] = useState<SessionRecord | null>(null);
   const [theme, setTheme] = useState<AppSettings["theme"]>("system");
   const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [currentAppVersion, setCurrentAppVersion] = useState<string>("");
   const [availableUpdateVersion, setAvailableUpdateVersion] = useState<string | null>(null);
+  const [startupUpdate, setStartupUpdate] = useState<Update | null>(null);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateProgressPct, setUpdateProgressPct] = useState<number | null>(null);
+  const [updateStatusText, setUpdateStatusText] = useState("");
   const [editorDirty, setEditorDirty] = useState(false);
   const [pendingTab, setPendingTab] = useState<TabId | null>(null);
   const [savingBeforeTabSwitch, setSavingBeforeTabSwitch] = useState(false);
@@ -87,6 +96,7 @@ export function App() {
   const dockRef = useRef<HTMLDivElement | null>(null);
   const drawerRef = useRef<HTMLElement | null>(null);
   const unsavedDialogRef = useRef<HTMLDialogElement | null>(null);
+  const updateDialogRef = useRef<HTMLDialogElement | null>(null);
   const editorSaveHandlerRef = useRef<(() => Promise<boolean>) | null>(null);
   const tabRefs = useRef<Record<TabId, HTMLButtonElement | null>>({
     classes: null,
@@ -102,23 +112,74 @@ export function App() {
   }>({ left: 0, width: 0, ready: false });
 
   useEffect(() => {
+    void getVersion()
+      .then((v) => setCurrentAppVersion(v))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
     const timer = window.setTimeout(() => {
       void checkAppUpdate()
         .then((update) => {
           if (!cancelled && update?.available) {
             setAvailableUpdateVersion(update.version);
+            setStartupUpdate(update);
+            setUpdateModalOpen(true);
           }
         })
         .catch(() => {
           // Offline or no published latest.json yet — stay silent
         });
-    }, 3000);
+    }, 1500);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
   }, []);
+
+  useEffect(() => {
+    const dlg = updateDialogRef.current;
+    if (!dlg) return;
+    if (updateModalOpen && startupUpdate && !onboardingOpen && !dlg.open) {
+      dlg.showModal();
+    } else if ((!updateModalOpen || !startupUpdate || onboardingOpen) && dlg.open) {
+      dlg.close();
+    }
+  }, [updateModalOpen, startupUpdate, onboardingOpen]);
+
+  async function handleInstallStartupUpdate() {
+    if (!startupUpdate || activeSession || installingUpdate) return;
+    setInstallingUpdate(true);
+    setUpdateProgressPct(0);
+    setUpdateStatusText("Download e verifica firma Ed25519 in corso…");
+    let totalBytes = 0;
+    let downloadedBytes = 0;
+    try {
+      await startupUpdate.downloadAndInstall((event) => {
+        if (event.event === "Started") {
+          totalBytes = event.data.contentLength ?? 0;
+          downloadedBytes = 0;
+        } else if (event.event === "Progress") {
+          downloadedBytes += event.data.chunkLength;
+          if (totalBytes > 0) {
+            setUpdateProgressPct(
+              Math.min(100, Math.round((downloadedBytes / totalBytes) * 100))
+            );
+          }
+        } else if (event.event === "Finished") {
+          setUpdateProgressPct(100);
+          setUpdateStatusText("Aggiornamento verificato. Riavvio di SafeGrade…");
+        }
+      });
+      await relaunch();
+    } catch (err) {
+      setUpdateStatusText(
+        `Installazione non riuscita: ${getErrorMessage(err, "verifica firma o download fallito.")}`
+      );
+      setInstallingUpdate(false);
+    }
+  }
 
   const refreshActiveSession = useCallback(async () => {
     try {
@@ -499,6 +560,76 @@ export function App() {
         onClose={() => setOnboardingOpen(false)}
         onOpenSettings={() => handleSelectTab("settings")}
       />
+
+      <dialog
+        ref={updateDialogRef}
+        className="modal-dialog"
+        aria-labelledby="startup-update-title"
+        onCancel={(e) => {
+          e.preventDefault();
+          if (!installingUpdate) setUpdateModalOpen(false);
+        }}
+      >
+        <div className="stack-md">
+          <div className="stack-xs">
+            <h2 id="startup-update-title">Aggiornamento disponibile</h2>
+            <p className="view-subtitle">
+              {startupUpdate
+                ? currentAppVersion
+                  ? `È disponibile SafeGrade v${startupUpdate.version} (versione attuale v${currentAppVersion}).`
+                  : `È disponibile SafeGrade v${startupUpdate.version}.`
+                : ""}
+            </p>
+          </div>
+
+          {startupUpdate?.body && (
+            <div className="panel-inset">
+              <p className="field-helper">{startupUpdate.body}</p>
+            </div>
+          )}
+
+          <p className="field-helper">
+            Il pacchetto viene scaricato da GitHub Releases e verificato con firma crittografica Ed25519 prima dell’installazione.
+          </p>
+
+          {activeSession && (
+            <div className="lan-security-note" role="alert">
+              <span>
+                Sessione Live attiva: chiudi la verifica in aula prima di installare l’aggiornamento.
+              </span>
+            </div>
+          )}
+
+          {updateStatusText && (
+            <p className="field-helper measured" role="status">
+              {updateStatusText}
+              {updateProgressPct !== null && installingUpdate
+                ? ` (${updateProgressPct}%)`
+                : ""}
+            </p>
+          )}
+
+          <div className="modal-actions">
+            <button
+              type="button"
+              className="btn btn--quiet"
+              disabled={installingUpdate}
+              onClick={() => setUpdateModalOpen(false)}
+            >
+              Più tardi
+            </button>
+            <button
+              type="button"
+              className={`btn btn--primary ${installingUpdate ? "is-loading" : ""}`}
+              disabled={installingUpdate || Boolean(activeSession)}
+              onClick={() => void handleInstallStartupUpdate()}
+            >
+              <Download size={15} aria-hidden="true" />
+              Scarica e installa
+            </button>
+          </div>
+        </div>
+      </dialog>
 
       <dialog
         ref={unsavedDialogRef}

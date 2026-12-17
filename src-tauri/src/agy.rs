@@ -12,13 +12,13 @@ use crate::ai_author::SleepInhibitor;
 use crate::error::AppError;
 use crate::models::AiAuthorProgressEvent;
 
-pub const DEFAULT_AGY_MODEL: &str = "gemini-4-hydrogen-high";
+pub const DEFAULT_AGY_MODEL: &str = "gemini-4-hydrogen-medium";
 
 const FALLBACK_AGY_MODELS: &[&str] = &[
-    "gemini-4-hydrogen-high",
     "gemini-4-hydrogen-medium",
-    "gemini-4-neon-high",
+    "gemini-4-hydrogen-high",
     "gemini-4-neon-medium",
+    "gemini-4-neon-high",
     "gemini-4-carbon-medium",
     "claude-sonnet-5-5-medium",
 ];
@@ -368,15 +368,88 @@ pub fn extract_agy_result_json(result_obj: &serde_json::Value) -> Result<String,
     Ok(response.to_string())
 }
 
+/// Builds the Antigravity CLI lockdown settings JSON (`I13`).
+///
+/// Always hard-denies every local shell, file, browser, subagent, workflow, and MCP tool.
+/// When `allow_web_search` is true (strictly teacher-authored exam generation, never student
+/// grading or untrusted file parsing), permits read-only cloud `search_web(*)` only.
+pub fn build_agy_lockdown_settings(allow_web_search: bool) -> serde_json::Value {
+    let mut deny: Vec<&'static str> = vec![
+        // Shell & process tools (current 1.5.x + legacy aliases)
+        "run_command(*)",
+        "command(*)",
+        "send_command_input(*)",
+        "command_status(*)",
+        // File read/write/search tools
+        "write_to_file(*)",
+        "write_file(*)",
+        "replace_file_content(*)",
+        "multi_replace_file_content(*)",
+        "sed_file(*)",
+        "notebook_edit(*)",
+        "notebook_execution(*)",
+        "view_file(*)",
+        "read_file(*)",
+        "list_dir(*)",
+        "find_by_name(*)",
+        "grep_search(*)",
+        // Direct URL fetch & browser automation tools (blocks local/intranet SSRF)
+        "read_url_content(*)",
+        "read_url(*)",
+        "execute_url(*)",
+        "download_url(*)",
+        "open_browser_url(*)",
+        "read_browser_page(*)",
+        "execute_browser_javascript(*)",
+        "browser_subagent(*)",
+        "browser_click_element(*)",
+        "browser_input(*)",
+        "browser_get_dom(*)",
+        // Agent orchestration, schedules, knowledge & MCP
+        "invoke_subagent(*)",
+        "define_subagent(*)",
+        "run_workflow(*)",
+        "schedule(*)",
+        "call_mcp_tool(*)",
+        "mcp(*)",
+        "generate_image(*)",
+        "delete_knowledge(*)",
+    ];
+
+    if allow_web_search {
+        serde_json::json!({
+            "permissions": {
+                "allow": ["search_web(*)"],
+                "deny": deny
+            }
+        })
+    } else {
+        deny.push("search_web(*)");
+        serde_json::json!({
+            "permissions": {
+                "deny": deny
+            }
+        })
+    }
+}
+
 /// Invokes `agy` in locked-down headless streaming mode (`--sandbox`, `--disable-slash-commands`,
-/// hard `permissions.deny` of all host/file/network/MCP tools, isolated ephemeral temp `cwd`,
-/// prompt piped over `stdin` via `--input-format stream-json`, schema enforced via `--json-schema`).
+/// hard `permissions.deny` of all host/file/browser/MCP tools, isolated ephemeral temp `cwd`,
+/// prompt piped over `stdin` via `--input-format stream-json`).
+///
+/// Intentionally omits `--json-schema` (which forces `agy` into a non-streaming multi-pass
+/// `finish` tool loop that stalls on multi-variant schemas) and instead embeds the compact JSON
+/// schema and skeleton directly in the prompt so `agy` streams live `text_delta` tokens in a
+/// single pass, validated afterwards by `extract_json_object_robust` and Rust normalizers.
+#[allow(clippy::too_many_arguments)]
 pub async fn call_agy_structured_json(
     custom_path: &str,
     model: &str,
     format_schema: serde_json::Value,
+    json_skeleton_hint: Option<String>,
     system_msg: String,
     user_msg: String,
+    allow_web_search: bool,
     cancel: CancellationToken,
     on_progress: Option<Arc<dyn Fn(AiAuthorProgressEvent) + Send + Sync>>,
 ) -> Result<String, AppError> {
@@ -400,30 +473,29 @@ pub async fn call_agy_structured_json(
     }
     let _tmp_guard = TempDirGuard(tmp_dir.clone());
 
-    let schema_path = tmp_dir.join("schema.json");
     let settings_path = tmp_dir.join("settings.json");
-
-    std::fs::write(&schema_path, serde_json::to_vec(&format_schema)?)?;
-
-    // Hard-deny every sensitive tool namespace (Deny > Ask > Allow in Antigravity engine).
-    let lockdown_settings = serde_json::json!({
-        "permissions": {
-            "deny": [
-                "command(*)",
-                "write_file(*)",
-                "read_file(*)",
-                "read_url(*)",
-                "execute_url(*)",
-                "download_url(*)",
-                "mcp(*)"
-            ]
-        }
-    });
+    let lockdown_settings = build_agy_lockdown_settings(allow_web_search);
     std::fs::write(&settings_path, serde_json::to_vec(&lockdown_settings)?)?;
 
+    let schema_compact = serde_json::to_string(&format_schema)?;
+    let tool_policy = if allow_web_search {
+        "Puoi usare ESCLUSIVAMENTE `search_web` in sola lettura (massimo 2 ricerche mirate) se il docente cita un indice, programma o fonte online specifica (es. lezioni W3Schools o documentazione ufficiale). NON usare nessun altro tool (niente file, comandi, browser o MCP). Al termine rispondi ESCLUSIVAMENTE con un singolo oggetto JSON valido, senza testo prima o dopo."
+    } else {
+        "NON usare alcun tool, non leggere né scrivere file, non eseguire comandi; rispondi ESCLUSIVAMENTE con un singolo oggetto JSON valido conforme allo schema, senza testo prima o dopo."
+    };
+
+    let skeleton_block = json_skeleton_hint
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("\n\nESEMPIO STRUTTURA JSON OBBLIGATORIA (rispetta esattamente nomi chiavi e annidamento):\n{s}"))
+        .unwrap_or_default();
+
     let combined_prompt = format!(
-        "ISTRUZIONI DI SISTEMA VINCOLANTI (NON usare alcun tool, non leggere né scrivere file, non eseguire comandi; rispondi direttamente con il contenuto richiesto conforme allo schema JSON):\n\
+        "ISTRUZIONI DI SISTEMA VINCOLANTI ({tool_policy}):\n\
          {system_msg}\n\n\
+         SCHEMA JSON OBBLIGATORIO:\n\
+         {schema_compact}{skeleton_block}\n\n\
          ---\n\n\
          {user_msg}"
     );
@@ -452,10 +524,11 @@ pub async fn call_agy_structured_json(
         "stream-json",
         "--output-format",
         "stream-json",
-        "--json-schema",
+        "--print-timeout",
+        "0s",
+        "--print",
+        "",
     ])
-    .arg(&schema_path)
-    .args(["--print-timeout", "0s", "--print", ""])
     .current_dir(&tmp_dir)
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
@@ -542,8 +615,22 @@ pub async fn call_agy_structured_json(
         let event_kind = val.get("event").and_then(|v| v.as_str()).unwrap_or("");
         match event_kind {
             "step_update" => {
-                if let Some(delta) = val
-                    .get("step_update")
+                let step_obj = val.get("step_update");
+                if step_obj
+                    .and_then(|s| s.get("step_type"))
+                    .and_then(|t| t.as_str())
+                    == Some("tool")
+                {
+                    if let Some(ref cb) = on_progress {
+                        cb(AiAuthorProgressEvent {
+                            tokens: (approx_chars / 4),
+                            tokens_per_sec: 0.0,
+                            model: effective_model.to_string(),
+                            status: "searching".to_string(),
+                        });
+                    }
+                }
+                if let Some(delta) = step_obj
                     .and_then(|s| s.get("text_delta"))
                     .and_then(|d| d.as_str())
                 {
@@ -691,5 +778,42 @@ claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)
         assert!(validate_agy_model_name("--dangerously-skip-permissions").is_err());
         assert!(validate_agy_model_name("model; rm -rf /").is_err());
         assert!(validate_agy_model_name("model\nnewline").is_err());
+    }
+
+    #[test]
+    fn test_agy_lockdown_settings_enforces_zero_host_tools_and_optional_web_search() {
+        let strict = build_agy_lockdown_settings(false);
+        assert!(strict["permissions"].get("allow").is_none());
+        let strict_deny: Vec<&str> = strict["permissions"]["deny"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert!(strict_deny.contains(&"run_command(*)"));
+        assert!(strict_deny.contains(&"write_to_file(*)"));
+        assert!(strict_deny.contains(&"view_file(*)"));
+        assert!(strict_deny.contains(&"search_web(*)"));
+        assert!(strict_deny.contains(&"browser_subagent(*)"));
+
+        let web_only = build_agy_lockdown_settings(true);
+        let allow: Vec<&str> = web_only["permissions"]["allow"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert_eq!(allow, vec!["search_web(*)"]);
+        let web_deny: Vec<&str> = web_only["permissions"]["deny"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert!(!web_deny.contains(&"search_web(*)"));
+        assert!(web_deny.contains(&"run_command(*)"));
+        assert!(web_deny.contains(&"read_url_content(*)"));
+        assert!(web_deny.contains(&"write_to_file(*)"));
+        assert!(web_deny.contains(&"call_mcp_tool(*)"));
     }
 }

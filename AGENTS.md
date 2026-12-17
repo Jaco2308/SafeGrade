@@ -1,6 +1,6 @@
 # SafeGrade — Guida Operativa per Agenti AI e Sviluppatori (`AGENTS.md`)
 
-> **Leggi questo file per primo in ogni nuova sessione.** Contiene l’intero contesto operativo, l’architettura reale, i vincoli inderogabili e i comandi verificati di **SafeGrade** (`v0.4.1`). Per i dettagli interni vedi [ARCHITECTURE.md](./ARCHITECTURE.md) e [THREAT-MODEL.md](./THREAT-MODEL.md).
+> **Leggi questo file per primo in ogni nuova sessione.** Contiene l’intero contesto operativo, l’architettura reale, i vincoli inderogabili e i comandi verificati di **SafeGrade** (`v0.4.2`). Per i dettagli interni vedi [ARCHITECTURE.md](./ARCHITECTURE.md) e [THREAT-MODEL.md](./THREAT-MODEL.md).
 
 ---
 
@@ -16,7 +16,7 @@
    - **Espansione risultati & Mini-Inspector stile Chrome DevTools:** pulsante **Espandi** (`Esc` per chiudere) per visualizzare risultati HTML/CSS, PHP, SQL e console a schermo intero, split editor **50/50 ↔ 35/65**, preset viewport **100% · Tablet (768px) · Mobile (390px)** e **Mini-Inspector** automaticamente disponibile per HTML/CSS e PHP (picker **Ispeziona** con overlay Box Model multi-livello + HUD dimensioni, **Bordi blocchi**, pannello **Ispettore** con `Elements` + breadcrumb, `Styles` regole CSS + Box Model concentrico, `Computed` filtrabile) 100% confinato nell’iframe sandbox opaco senza sbloccare i DevTools reali di SEB.
    - Editor **Hybrid B+A** con `NumericStepper` custom (zero `<input type="number">`), anteprima studente inline, opzione facoltativa **sezioni sequenziali one-way** (`lock_sections`, spenta di default), griglia di valutazione (`GradingGridPanel`) con soglia sufficienza, arrotondamento e fasce di voto.
    - **Import / Export nativi:** `.docx` (ZIP + `quick-xml` / `docx-rs`), `.md`, `.pdf` (`pdf-extract`), più parsing AI assistito con profilo di stile personalizzabile.
-   - **Generazione AI nativa** da prompt, testo incollato o file di testo/libro (`.pdf`/`.docx`/`.md`/`.txt`) con conteggio esatto per tipo domanda (chiuse/aperte/codice), supporto **multi-variante (`1–5` varianti equivalenti per domanda)** con punteggio allineato, criteri e soluzioni di riferimento per singola variante, e JSON Schema vincolato.
+   - **Generazione AI nativa** da prompt, testo incollato o file di testo/libro (`.pdf`/`.docx`/`.md`/`.txt`) con conteggio esatto per tipo domanda (chiuse/aperte/codice), supporto **multi-variante (`1–5` varianti equivalenti per domanda)** con punteggio allineato, criteri e soluzioni di riferimento per singola variante, configurazione completa verifica (*Sufficienza %*, *Arrotondamento*, 4 checkbox) e opzione **ricerca web in sola lettura per fonti citate** su tutti i provider cloud/CLI (zero accesso a file/shell; sempre disabilitata in correzione e import `I13`, `I25`).
 3. **Motori AI (architettura multi-provider sicura):**
    - **API Cloud HTTPS con Portachiavi OS (`secrets.rs`, `ai/http_providers.rs`, `ai/net_guard.rs`):** Google Gemini API (AI Studio), OpenAI API, Anthropic Claude API — chiavi salvate esclusivamente nel Keychain macOS / Windows Credential Manager (`keyring` v3, mai in SQLite), protezione anti-SSRF / no-redirect / cap 8 MB, zero PII studente nei prompt.
    - **Locale & Open-Source (`ai/ollama_setup.rs`, `ai_author.rs`):** **Ollama on-demand** (`0 MB RAM` in standby, setup 1-clic `gemma4:e4b` o `gemma4:12b` → `safegrade-docente:latest` via Modelfile embedded) + **OpenAI-Compatibile** con preset per **Colibrì (`coli`)**, **LM Studio**, **`llama.cpp`**, **OpenRouter**, **Groq**, **Mistral**, **DeepSeek**.
@@ -35,7 +35,7 @@
    - Export **`.docx`** (singolo e batch classe), **`.md`** (singolo e batch), **`.xlsx`** (anti-formula-injection) e **`Schede_Feedback.html`** (auto-contenuto con CSP rigida).
 6. **Cross-Platform, Auto-Updater Ed25519 & CI/CD GitHub:**
    - Repository GitHub **pubblico** (`Jaco2308/SafeGrade`, GNU GPL v3.0) con mirror privato di backup (`Jaco2308/SafeGrade-private`).
-   - **Auto-Updater gratuito firmato Ed25519 (`I34`):** `tauri-plugin-updater` + `tauri-plugin-process` verificano `latest.json` su GitHub Releases con chiave pubblica Ed25519 in `tauri.conf.json` (installazione bloccata durante Sessione Live).
+   - **Auto-Updater gratuito firmato Ed25519 (`I34`):** `tauri-plugin-updater` + `tauri-plugin-process` verificano `latest.json` su GitHub Releases con chiave pubblica Ed25519 in `tauri.conf.json`, mostrando automaticamente un pop-up all’avvio solo quando è disponibile un aggiornamento (installazione sempre bloccata durante Sessione Live).
    - Workflow `.github/workflows/ci.yml` (verifica automatica `macos-latest`, `windows-latest`, `ubuntu-22.04`), `.github/workflows/build-posix-runtime.yml` (build riproducibile + test live `v86` + SLSA per `safegrade-c-posix-v1.tgz`) e `.github/workflows/release.yml` (compila e pubblica macOS Universal `.dmg`, Windows x64 `-setup.exe` NSIS, Linux x64 `.AppImage`/`.deb`, `latest.json` firmato Ed25519, `SHA256SUMS.txt` e attestazioni SLSA Build Provenance).
 
 ---
@@ -109,14 +109,14 @@
 ### Frontend React / TypeScript (`frontend/src/`)
 | File | Responsabilità |
 |---|---|
-| `admin/App.tsx` | Shell desktop docente (5 tab, topbar draggabile, guardia modifiche non salvate su cambio tab/`beforeunload`, logo SVG adattivo al tema, rilevamento `data-platform`, switcher tema `system`/`dark`/`light`). |
+| `admin/App.tsx` | Shell desktop docente (5 tab, topbar draggabile, pop-up aggiornamento automatico all’avvio solo se disponibile `I34`, guardia modifiche non salvate su cambio tab/`beforeunload`, logo SVG adattivo al tema, rilevamento `data-platform`, switcher tema `system`/`dark`/`light`). |
 | `admin/api.ts` | Wrapper tipizzato di tutti i comandi Tauri `invoke`. |
 | `admin/views/ClassesView.tsx` | Gestione classi, ricerca studenti, modifica nominativi (PIN preservato), conferma rimozione, import elenco, PIN 4 cifre mascherati di default alla LIM (auto-hide 30s) e modale **Stampa PIN** (HTML A4 browser + Word `.docx`). |
 | `admin/views/ExamsView.tsx` | Lista verifiche, creazione, duplicazione, eliminazione, accesso a `ExamEditor`, `ImportModal` e `GenerateExamModal`. |
-| `admin/views/ExamEditor.tsx` | Editor verifiche con toolbar allineata a destra, barra varianti sempre visibile (`Variante A` + azioni fisse a destra), ribbon domande sticky sigillato e centrato, guardia modifiche non salvate, CodeMirror 6, `NumericStepper`, `GradingGridPanel`, anteprima studente. |
+| `admin/views/ExamEditor.tsx` | Editor verifiche compatto con toolbar allineata a destra (senza bottone Elimina duplicato), barra varianti sempre visibile (`Variante A` + azioni fisse a destra), ribbon domande sticky sigillato e centrato, guardia modifiche non salvate, CodeMirror 6, `NumericStepper` simmetrico, `GradingGridPanel`, anteprima studente. |
 | `admin/components/GradingGridPanel.tsx` | Editor griglia di valutazione, soglia sufficienza, arrotondamento e fasce voto. |
 | `admin/views/ImportModal.tsx` | Import `.docx`/`.md`/`.pdf` (parser deterministico o assistito da Antigravity/Ollama) + anteprima editabile con sincronizzazione punti tra varianti. |
-| `admin/views/GenerateExamModal.tsx` | Generatore AI verifiche da prompt/libro (conteggio esatto chiuse/aperte/codice + `1–5` varianti equivalenti per domanda con criteri e soluzioni per variante, streaming progress + annullamento). |
+| `admin/views/GenerateExamModal.tsx` | Generatore AI verifiche da prompt/libro (conteggio esatto chiuse/aperte/codice + `1–5` varianti equivalenti per domanda con criteri e soluzioni per variante, sufficienza/arrotondamento, 4 opzioni verifica, ricerca web in sola lettura per fonti citate, streaming progress live + annullamento). |
 | `admin/views/LiveSessionView.tsx` | Avvio sessione (Tunnel HTTPS multi-provider `Auto/Cloudflare/Tunnelmole/localhost.run`, LAN con nota sicurezza HTTP, Localhost), selettore compilatori 3×3 (9 linguaggi incluso `C POSIX`) con stato ON/OFF, modalità kiosk SEB Windows, link `/join` + QR Code SVG offline (`QrCodeSvg.tsx`) con modale proiettore, visualizzazione/copia protetta password uscita SEB **solo durante la sessione live** (`Mostra`/`Copia`, auto-hide 30s, mai salvata né mostrata nelle sessioni precedenti), download `.seb`, monitoraggio live (`Online / In pausa / Disconnesso`, `Fase codice`, varianti assegnate per studente), import `.consegna`, storico sessioni. |
 | `admin/views/GradingView.tsx` | Revisione compiti con menu a tendina (sessione + studente), switch **Lettura / Correzione**, chip variante, visualizzazione immagini `session_assets`, correzione AI multi-provider, export `.docx`/`.md`/`.xlsx`/`HTML`. |
 | `admin/components/AiProviderPicker.tsx` | Selettore unificato multi-AI (`auto` + API Cloud + Locale/Open-Source + CLI) con chip privacy `Locale` / `Cloud`. |
@@ -171,13 +171,13 @@ Output: `src-tauri/target/release/bundle/macos/SafeGrade.app`.
 ### Pubblicare un aggiornamento sincronizzato macOS Universal + Windows + Linux su GitHub
 ```bash
 # Assicurati prima di aver committato tutte le modifiche su main:
-./scripts/release.sh 0.4.1
+./scripts/release.sh 0.4.2
 ```
 Lo script aggiorna le versioni, esegue il gate completo, fa push su `origin` (`Jaco2308/SafeGrade`, pubblica) e `private` (`Jaco2308/SafeGrade-private`, backup) e avvia `release.yml` su `main` (`target=all`, con firma Ed25519 `latest.json`, `SHA256SUMS.txt` e attestazioni SLSA). Per specchiare anche gli asset binari della Release su `SafeGrade-private` senza consumare minuti CI privati, scaricali con `gh release download vX.Y.Z --repo Jaco2308/SafeGrade` e caricali con `gh release create vX.Y.Z ... --repo Jaco2308/SafeGrade-private`.
 
 Oppure build mirata manuale da GitHub Actions (es. solo Windows):
 ```bash
-gh workflow run release.yml --ref main -f target=windows -f release_tag=v0.4.1
+gh workflow run release.yml --ref main -f target=windows -f release_tag=v0.4.2
 gh run watch
 ```
 

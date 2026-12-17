@@ -610,6 +610,13 @@ export interface GenerateExamRequest {
   difficulty: "base" | "intermedio" | "avanzato";
   include_solutions: boolean;
   include_rubric_criteria: boolean;
+  allow_web_search?: boolean;
+  pass_threshold_pct?: number;
+  grade_rounding?: number;
+  shuffle_questions?: boolean;
+  shuffle_options?: boolean;
+  lock_sections?: boolean;
+  render_prompt_code_as_image?: boolean;
   model_override?: string | null;
   provider?: string | null;
 }

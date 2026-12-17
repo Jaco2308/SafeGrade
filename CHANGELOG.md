@@ -2,6 +2,23 @@
 
 All notable changes to **SafeGrade** are documented in this file.
 
+## [0.4.2] - 2026-12-17
+
+### Added
+- **Universal Read-Only Web Search in AI Exam Generation:** added an opt-in *Consenti ricerca web per fonti citate* toggle in *Genera verifica con AI* enabling native read-only web search across all cloud and CLI providers (`agy` `search_web(*)`, Gemini API `google_search`, OpenAI Responses API `web_search_preview`, Anthropic API `web_search_20250305`, Claude CLI `WebSearch`, Gemini CLI `google_web_search`, Codex CLI `--sandbox read-only` web search, and OpenRouter `web` plugin) while keeping **zero tools / zero web search** enforced on student grading (`grading.rs`) and untrusted external file parsing (`parse_exam_with_ai`) (`I13`, `I25`).
+- **Full Exam Configuration inside *Genera verifica con AI*:** added *Sufficienza (%) e arrotondamento* (pre-populated from app defaults) and all 4 exam behavior checkboxes (*Mescola ordine domande*, *Mescola opzioni risposte chiuse*, *Dividi e blocca teoria prima del codice*, *Mostra codice nei testi come immagine*), persisted directly to the generated exam draft.
+- **Startup Auto-Update Modal (`App.tsx`):** automatically opens an *Aggiornamento disponibile* dialog at app launch **only** when a newer Ed25519-signed release exists on GitHub Releases (staying completely silent when up-to-date or offline), allowing direct download/install/relaunch while staying hard-blocked during an active live classroom session (`I34`).
+
+### Changed & Fixed
+- **Non-Local AI Exam Generation (`agy` CLI & Cloud APIs):**
+  - Removed `--json-schema` from `agy` invocations (which triggered a non-streaming multi-pass `finish` tool loop that stalled and failed on complex multi-variant schemas), injecting the compact JSON schema and skeleton in the prompt for single-pass live `text_delta` streaming (`Ricerca web in corso…` → `tok/s`) and updating default `agy` model to `gemini-4-hydrogen-medium`.
+  - Fixed OpenAI API & Codex CLI strict JSON schemas (`prepare_openai_strict_schema` now strips unsupported `minItems`/`maxItems`/`minimum`/`maximum` with automatic `json_object` fallback on `400/422`) and Gemini API schemas (`prepare_gemini_schema` normalizes nullable unions and integer `enum` ranges with automatic fallback).
+  - Made multi-variant exam JSON deserialization null-safe (`de_null_default`) with slot-level and sibling criteria fallback so explicit `null` optional fields never drop a question slot or criteria.
+- **Exam Editor Layout & Stepper Polish:**
+  - Scoped `.view-heading-group { flex: 1 1 22rem }` strictly to horizontal flex containers, eliminating the ~352px empty vertical gap inside `.editor-header-stack` in both *Nuova verifica* and opened exams.
+  - Removed the duplicate *Elimina* exam button from inside `ExamEditor` (deletion remains exclusively in the outer *Verifiche* list).
+  - Refined `NumericStepper` into a symmetrical central `.stepper-value` cell (`[ − | 2 pt | + ]`) and moved redundant `min` / `%` units cleanly into field/column labels (`[ − | 60 | + ]`).
+
 ## [0.4.1] - 2026-12-17
 
 ### Added

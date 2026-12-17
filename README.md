@@ -22,7 +22,7 @@ Applicazione desktop open-source (**GNU GPL v3.0**) cross-platform (**macOS Univ
 
 ---
 
-## Funzionalità principali (`v0.4.1`)
+## Funzionalità principali (`v0.4.2`)
 
 - **Classi, PIN & Stampa:** importazione studenti CSV/testo, ricerca rapida e modifica nominativi (con PIN invariato), PIN personali a 4 cifre **mascherati di default alla LIM** (`••••` con auto-hide a 30s) e modale **Stampa PIN** con 3 modalità (*Tutti in elenco*, *Tutti singolarmente* a biglietti ritagliabili o 1 per pagina, *Solo alcuni selezionati*), foglio A4 stampabile nel browser ed export Word `.docx`.
 - **Editor Verifiche Hybrid B+A, Immagini & Varianti:**
@@ -43,7 +43,7 @@ Applicazione desktop open-source (**GNU GPL v3.0**) cross-platform (**macOS Univ
   - Selettore tema (**Sistema / Scuro / Chiaro**) e zoom caratteri globale (**`A-` · `100%` · `A+`**, da `90%` a `150%`, persistito) su tutte le schermate della verifica, incluso l’editor di codice scalato in `rem`.
   - Cursore ad alto contrasto in CodeMirror 6 (sia in modalità scura sia chiara) con barra stato live **`Riga X, Col Y`**.
 - **Importazione, Generazione & Correzione AI Multi-Provider (100% opzionale):**
-  - Import nativo `.docx`, `.md`, `.pdf` (deterministico o assistito da AI) e generazione verifiche da prompt o materiale del libro.
+  - Import nativo `.docx`, `.md`, `.pdf` (deterministico o assistito da AI) e generazione verifiche da prompt o materiale del libro con impostazioni complete (sufficienza, arrotondamento, mescolamento, sezioni sequenziali, codice come immagine) e **ricerca web in sola lettura per fonti citate** su tutti i motori cloud/CLI (sempre disabilitata in correzione compiti e import file).
   - **API Cloud con Portachiavi OS:** Google Gemini API (AI Studio), OpenAI API, Anthropic Claude API — chiavi salvate nel Keychain macOS / Windows Credential Manager, mai in SQLite; nessun nome o PIN studente viene mai inviato al cloud.
   - **Locale & Open-Source (100% offline):** **Ollama on-demand** (0 MB RAM in standby, configurazione guidata 1-clic per `gemma4:e4b` / `gemma4:12b` → `safegrade-docente:latest`) e endpoint **OpenAI-compatibile** con preset per **Colibrì (`coli`)**, **LM Studio**, **`llama.cpp`**, **OpenRouter**, **Groq**, **Mistral**, **DeepSeek**.
   - **CLI locali sandboxed (zero tool):** supporto opzionale per **Antigravity (`agy`)**, **Claude Code (`claude`)**, **OpenAI Codex (`codex`)** e **Gemini CLI (`gemini`)**, oltre al flusso offline *Pacchetto AI esterno (cartella)*.
@@ -56,7 +56,7 @@ Applicazione desktop open-source (**GNU GPL v3.0**) cross-platform (**macOS Univ
   - **Heartbeat live ogni 8s:** badge `Online / In pausa / Disconnesso` sul PC docente, Screen Wake Lock API e rilevamento sospensione PC (`sleep_resume`).
   - **Paracadute offline `.consegna` v2 sigillato HMAC-SHA256:** dopo il salvataggio locale il client resta bloccato (`offline_locked`) e l’import docente revoca subito il token studente (riapribile solo con *Riapri prova*).
 - **Correzioni & Export:** menu a tendina per sessione/studente, vista **Lettura / Correzione**, correzione AI assistita, export **`.docx`**, **`.md`**, **`.xlsx`** (anti-formula-injection) e **`Schede_Feedback.html`**.
-- **Aggiornamenti automatici sicuri (Ed25519):** controllo automatico e manuale in *Impostazioni → Aggiornamenti automatici* con verifica crittografica obbligatoria della firma Ed25519 (`I34`) e blocco automatico durante le sessioni live in aula.
+- **Aggiornamenti automatici sicuri (Ed25519):** pop-up automatico all’apertura dell’app solo quando è disponibile una nuova versione (oltre al controllo manuale in *Impostazioni → Aggiornamenti automatici*), con verifica crittografica obbligatoria della firma Ed25519 (`I34`) e blocco automatico durante le sessioni live in aula.
 - **Design Hallmark `Console`:** tema scuro (`graphite`) e chiaro (`paper`) con marchio SVG adattivo.
 
 ---
@@ -107,7 +107,7 @@ CARGO_HTTP_CAINFO="$SSL_CERT_FILE" npm run tauri build -- --bundles app
 Per pubblicare un aggiornamento contemporaneamente per **macOS Universal (`.dmg`)**, **Windows (`-setup.exe`)** e **Linux (`.AppImage` + `.deb`)** su GitHub Releases:
 
 ```bash
-./scripts/release.sh 0.4.1
+./scripts/release.sh 0.4.2
 ```
 
 In alternativa, da **GitHub → Actions → Release SafeGrade → Run workflow** puoi lanciare una build mirata (`all`, `macos`, `windows` o `linux`).

@@ -801,6 +801,7 @@ pub async fn grade_question_with_provider(
         0.15,
         system_msg,
         user_msg,
+        false,
         cancel.clone(),
         None,
     )

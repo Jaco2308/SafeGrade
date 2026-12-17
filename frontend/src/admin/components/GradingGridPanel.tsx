@@ -219,7 +219,7 @@ export function GradingGridPanel({
           <table className="ledger-table">
             <thead>
               <tr>
-                <th scope="col">Percentuale minima</th>
+                <th scope="col">Percentuale minima (%)</th>
                 <th scope="col">Voto</th>
                 <th scope="col">Giudizio</th>
                 <th scope="col" className="num">
@@ -238,7 +238,6 @@ export function GradingGridPanel({
                       min={0}
                       max={100}
                       step={5}
-                      suffix="%"
                       ariaLabel={`Percentuale minima fascia ${idx + 1}`}
                       onChange={(next) => updateBand(idx, { min_pct: next })}
                     />

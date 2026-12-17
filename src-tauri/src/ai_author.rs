@@ -325,41 +325,49 @@ pub async fn stop_managed_ollama(
     }
 }
 
-#[derive(Debug, Deserialize)]
+fn de_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + serde::Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+#[derive(Debug, Clone, Deserialize)]
 struct RawAiCriterion {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default", alias = "name", alias = "title", alias = "criterion")]
     label: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default", alias = "points")]
     max_points: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default", alias = "details")]
     description: String,
 }
 
 #[derive(Debug, Deserialize)]
 struct RawAiQuestion {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     q_type: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     prompt_md: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     options: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     correct_option_indices: Vec<usize>,
     #[serde(default)]
     code_language: Option<String>,
     #[serde(default)]
     starter_code: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     max_points: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     rubric: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default", alias = "criteria")]
     rubric_criteria: Vec<RawAiCriterion>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     reference_solution: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     variant_group_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     variant_label: String,
 }
 
@@ -367,8 +375,10 @@ struct RawAiQuestion {
 #[serde(untagged)]
 enum RawAiGeneratedEntry {
     Slot {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "de_null_default")]
         max_points: f64,
+        #[serde(default, deserialize_with = "de_null_default", alias = "criteria")]
+        rubric_criteria: Vec<RawAiCriterion>,
         variants: Vec<RawAiQuestion>,
     },
     Single(RawAiQuestion),
@@ -376,35 +386,35 @@ enum RawAiGeneratedEntry {
 
 #[derive(Debug, Deserialize)]
 struct RawAiExamOutput {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     title: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     subject: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     duration_minutes: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     grading_guidelines: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     questions: Vec<RawAiQuestion>,
 }
 
 #[derive(Debug, Deserialize)]
 struct RawAiTypedExamOutput {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     title: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     subject: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     duration_minutes: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     grading_guidelines: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     closed_questions: Vec<RawAiGeneratedEntry>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     open_questions: Vec<RawAiGeneratedEntry>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     code_questions: Vec<RawAiGeneratedEntry>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     questions: Vec<RawAiQuestion>,
 }
 
@@ -730,7 +740,7 @@ pub fn normalize_ai_exam_output(
     let slice = extract_json_slice(raw_json);
     let parsed: RawAiExamOutput = serde_json::from_str(slice).map_err(|e| {
         AppError::Internal(format!(
-            "Risposta JSON del modello Ollama non conforme allo schema: {e}"
+            "Risposta JSON del modello AI non conforme allo schema: {e}"
         ))
     })?;
     normalize_raw_exam(
@@ -824,7 +834,7 @@ pub fn normalize_generated_exam_output(
     let slice = extract_json_slice(raw_json);
     let typed: RawAiTypedExamOutput = serde_json::from_str(slice).map_err(|e| {
         AppError::Internal(format!(
-            "Risposta JSON del modello Ollama non conforme allo schema: {e}"
+            "Risposta JSON del modello AI non conforme allo schema: {e}"
         ))
     })?;
 
@@ -863,6 +873,7 @@ pub fn normalize_generated_exam_output(
                 }
                 RawAiGeneratedEntry::Slot {
                     max_points,
+                    rubric_criteria: slot_criteria,
                     variants,
                 } => {
                     let non_empty: Vec<RawAiQuestion> = variants
@@ -872,6 +883,15 @@ pub fn normalize_generated_exam_output(
                     if non_empty.is_empty() {
                         continue;
                     }
+                    let fallback_criteria: Vec<RawAiCriterion> = if !slot_criteria.is_empty() {
+                        slot_criteria
+                    } else {
+                        non_empty
+                            .iter()
+                            .find(|v| !v.rubric_criteria.is_empty())
+                            .map(|v| v.rubric_criteria.clone())
+                            .unwrap_or_default()
+                    };
                     let slot_pts = if max_points.is_finite() && max_points > 0.0 {
                         round2(max_points.clamp(0.25, 1000.0))
                     } else {
@@ -890,6 +910,9 @@ pub fn normalize_generated_exam_output(
                     for (v_idx, mut q) in non_empty.into_iter().enumerate() {
                         q.q_type = q_type_str.to_string();
                         q.max_points = slot_pts;
+                        if q_type_str != "closed" && q.rubric_criteria.is_empty() && !fallback_criteria.is_empty() {
+                            q.rubric_criteria = fallback_criteria.clone();
+                        }
                         if multi {
                             q.variant_group_id = gid.clone();
                             q.variant_label = ((b'A' + (v_idx as u8 % 26)) as char).to_string();
@@ -1098,10 +1121,13 @@ fn normalize_raw_exam(
 
         let mut criteria: Vec<RubricCriterion> = Vec::new();
         for (c_idx, rc) in rq.rubric_criteria.into_iter().enumerate() {
-            let label = rc.label.trim().to_string();
-            if label.is_empty() {
+            let label = if !rc.label.trim().is_empty() {
+                rc.label.trim().to_string()
+            } else if !rc.description.trim().is_empty() {
+                format!("Criterio {}", c_idx + 1)
+            } else {
                 continue;
-            }
+            };
             let c_pts = if rc.max_points.is_finite() && rc.max_points > 0.0 {
                 round2(rc.max_points.clamp(0.25, 1000.0))
             } else {
@@ -1699,6 +1725,7 @@ pub async fn parse_document_with_ai(
         0.15,
         system_msg,
         user_msg,
+        false,
         cancel,
         on_progress,
     )
@@ -1782,8 +1809,14 @@ pub async fn generate_exam_with_ai(
         })
         .await?;
 
-    let default_threshold: f64 = settings.default_pass_threshold.parse().unwrap_or(60.0);
-    let default_rounding: f64 = settings.default_rounding.parse().unwrap_or(0.25);
+    let default_threshold: f64 = req
+        .pass_threshold_pct
+        .filter(|v| v.is_finite() && *v >= 1.0 && *v <= 99.0)
+        .unwrap_or_else(|| settings.default_pass_threshold.parse().unwrap_or(60.0));
+    let default_rounding: f64 = req
+        .grade_rounding
+        .filter(|v| v.is_finite() && *v > 0.0 && *v <= 1.0)
+        .unwrap_or_else(|| settings.default_rounding.parse().unwrap_or(0.25));
 
     let subject_label = if req.subject.trim().is_empty() {
         "Informatica"
@@ -1812,7 +1845,7 @@ pub async fn generate_exam_with_ai(
     let mut section_rules = Vec::new();
     if variants_per_q > 1 {
         section_rules.push(format!(
-            "- VARIANTI EQUIVALENTI: per OGNI singola domanda genera ESATTAMENTE {variants_per_q} varianti equivalenti nell’array `variants` (Variante A, B, …) con pari difficoltà e stesso `max_points` dello slot, MA con dati, esempi, codice o casi concreti diversi per prevenire la copiatura. Per ogni variante di domanda aperta o codice scrivi `rubric`, `rubric_criteria` (se richiesti, con somma esatta uguale al `max_points` dello slot) e `reference_solution` specifici per QUELLA variante."
+            "- VARIANTI EQUIVALENTI (OBBLIGATORIO SU TUTTE LE SEZIONI: `closed_questions`, `open_questions` E `code_questions`): ogni elemento di ciascun array deve essere un oggetto `{{\"max_points\": N, \"variants\": [...]}}` con ESATTAMENTE {variants_per_q} oggetti variante distinti (Variante A, B, …) di pari difficoltà ma con dati, esempi o casi diversi. Per OGNI variante di domanda aperta o codice includi `rubric`, `rubric_criteria` (con somma uguale a `max_points`) e `reference_solution`."
         ));
     }
     if req.closed_count > 0 {
@@ -1858,6 +1891,7 @@ pub async fn generate_exam_with_ai(
          {}\n\
          - Criteri di valutazione parziali (rubric_criteria con somma uguale a max_points) per domande aperte e codice: {}.\n\
          - Soluzioni di riferimento (reference_solution): {}.\n\
+         - Sii chiaro e conciso (tracce, rubriche e soluzioni essenziali, senza prolissità) così da generare integralmente TUTTE le domande e TUTTE le varianti richieste di ogni sezione (`closed_questions`, `open_questions`, `code_questions`) senza alcuna omissione.\n\
          - Basati prioritariamente sul materiale didattico fornito se presente.\n\
          - Rispondi ESCLUSIVAMENTE con JSON valido conforme allo schema.",
         req.difficulty.trim(),
@@ -1989,12 +2023,13 @@ pub async fn generate_exam_with_ai(
         0.45,
         system_msg,
         user_msg,
+        req.allow_web_search,
         cancel,
         on_progress,
     )
     .await?;
 
-    let (exam, mut warnings) = normalize_generated_exam_output(
+    let (mut exam, mut warnings) = normalize_generated_exam_output(
         &raw_json,
         subject_label,
         duration,
@@ -2002,6 +2037,27 @@ pub async fn generate_exam_with_ai(
         default_rounding,
         if req.code_count > 0 { Some(lang_str) } else { None },
     )?;
+    exam.shuffle_questions = req.shuffle_questions;
+    exam.shuffle_options = req.shuffle_options;
+    exam.lock_sections = req.lock_sections;
+    exam.render_prompt_code_as_image = req.render_prompt_code_as_image;
+    if req.include_rubric_criteria {
+        for q in &mut exam.questions {
+            if q.q_type != QuestionType::Closed && q.rubric_criteria.is_empty() {
+                let desc = if !q.rubric.trim().is_empty() {
+                    q.rubric.trim().to_string()
+                } else {
+                    "Correttezza, completezza e chiarezza della risposta.".to_string()
+                };
+                q.rubric_criteria.push(RubricCriterion {
+                    id: "crit_1".to_string(),
+                    label: "Valutazione complessiva".to_string(),
+                    max_points: q.max_points,
+                    description: desc,
+                });
+            }
+        }
+    }
     warnings.extend(extract_warnings);
 
     Ok(ExamImportPreview {
@@ -2389,6 +2445,47 @@ mod tests {
         assert!((sum_b - 4.0).abs() < 1e-6);
         assert_eq!(exam.questions[2].rubric_criteria[0].label, "Mutabilità");
         assert_eq!(exam.questions[3].rubric_criteria[0].label, "Immutabilità");
+
+        // Explicit `null` values in optional fields must never silently drop a Slot or Variant.
+        let with_nulls = r#"{
+            "title": "Verifica Null-Safe",
+            "subject": "Informatica",
+            "duration_minutes": 60,
+            "grading_guidelines": null,
+            "code_questions": [
+                {
+                    "max_points": 5,
+                    "variants": [
+                        {
+                            "prompt_md": "Scrivi una lista HTML puntata",
+                            "code_language": "html_css",
+                            "starter_code": null,
+                            "rubric": null,
+                            "rubric_criteria": [
+                                {"label": "Struttura ul/li", "max_points": 5, "description": null}
+                            ],
+                            "reference_solution": "<ul><li>A</li></ul>"
+                        },
+                        {
+                            "prompt_md": "Scrivi una lista HTML numerata",
+                            "code_language": "html_css",
+                            "starter_code": null,
+                            "rubric": null,
+                            "rubric_criteria": null,
+                            "reference_solution": null
+                        }
+                    ]
+                }
+            ]
+        }"#;
+        let (null_exam, _) =
+            normalize_generated_exam_output(with_nulls, "Informatica", 60, 60.0, 0.25, Some("html_css"))
+                .expect("null fields inside multi-variant slot must parse cleanly");
+        assert_eq!(null_exam.questions.len(), 2);
+        assert_eq!(null_exam.questions[0].variant_label, "A");
+        assert_eq!(null_exam.questions[1].variant_label, "B");
+        // Variant B inherits sibling slot criteria cleanly when omitted/null.
+        assert_eq!(null_exam.questions[1].rubric_criteria.len(), 1);
     }
 
     #[test]
@@ -2416,5 +2513,84 @@ mod tests {
         collect_manifest_models(&lib_dir, &mut models);
         assert!(models.contains(&"gemma4:12b".to_string()));
         assert!(models.contains(&"safegrade-docente:latest".to_string()));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires live authenticated agy CLI and internet access"]
+    async fn test_live_agy_generate_exam_with_web_search_and_variants() {
+        let db = Database::open_in_memory().expect("in-memory db");
+        let ollama_slot = Arc::new(tokio::sync::Mutex::new(None));
+        let req = GenerateExamRequest {
+            context_prompt: "Crea una verifica per una classe 3 informatica su html e css, in particolare basati sugli argomenti delle prime 22 lezioni su w3schools, fino alle liste/elenchi. Le domande devono essere di difficoltà crescente.".to_string(),
+            source_file_paths: vec![],
+            pasted_material: None,
+            subject: "Sistemi e Reti".to_string(),
+            duration_minutes: 90,
+            closed_count: 2,
+            open_count: 2,
+            code_count: 1,
+            variants_per_question: 2,
+            code_language: Some(CodeLanguage::HtmlCss),
+            difficulty: "avanzato".to_string(),
+            include_solutions: true,
+            include_rubric_criteria: true,
+            allow_web_search: true,
+            pass_threshold_pct: Some(65.0),
+            grade_rounding: Some(0.5),
+            shuffle_questions: true,
+            shuffle_options: true,
+            lock_sections: true,
+            render_prompt_code_as_image: true,
+            model_override: None,
+            provider: Some("agy".to_string()),
+        };
+        let events = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let ev_clone = Arc::clone(&events);
+        let on_progress: Arc<dyn Fn(AiAuthorProgressEvent) + Send + Sync> = Arc::new(move |ev| {
+            let mut g = ev_clone.lock().unwrap();
+            if g.last().map(String::as_str) != Some(ev.status.as_str()) {
+                g.push(ev.status.clone());
+            }
+        });
+        let preview = generate_exam_with_ai(
+            &db,
+            &ollama_slot,
+            req,
+            CancellationToken::new(),
+            Some(on_progress),
+        )
+        .await
+        .expect("live agy multi-variant exam generation succeeded");
+
+        println!(
+            "GENERATED TITLE: {} | questions={} | statuses={:?}",
+            preview.exam.title,
+            preview.exam.questions.len(),
+            events.lock().unwrap()
+        );
+        for (idx, q) in preview.exam.questions.iter().enumerate() {
+            println!(
+                "  Q{} [{:?} {}] pts={} criteria={} prompt={}",
+                idx + 1,
+                q.q_type,
+                q.variant_label,
+                q.max_points,
+                q.rubric_criteria.len(),
+                q.prompt_md.chars().take(65).collect::<String>()
+            );
+        }
+        assert_eq!(preview.exam.questions.len(), 10);
+        assert_eq!(preview.exam.pass_threshold_pct, 65.0);
+        assert_eq!(preview.exam.grade_rounding, 0.5);
+        assert!(preview.exam.shuffle_questions);
+        assert!(preview.exam.shuffle_options);
+        assert!(preview.exam.lock_sections);
+        assert!(preview.exam.render_prompt_code_as_image);
+        assert!(preview
+            .exam
+            .questions
+            .iter()
+            .filter(|q| q.q_type != QuestionType::Closed)
+            .all(|q| !q.rubric_criteria.is_empty()));
     }
 }

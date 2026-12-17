@@ -184,12 +184,6 @@ export function ExamsView({
         onSaved={() => {
           void load();
         }}
-        onDeleted={(deletedTitle) => {
-          onEditorDirtyChange?.(false);
-          setEditingExam(null);
-          setStatusNote(`Verifica “${deletedTitle}” eliminata.`);
-          void load();
-        }}
         onBack={() => {
           onEditorDirtyChange?.(false);
           setEditingExam(null);

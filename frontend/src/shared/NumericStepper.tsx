@@ -141,39 +141,40 @@ export function NumericStepper({
         <Minus size={compact ? 12 : 14} aria-hidden="true" />
       </button>
 
-      <input
-        id={id}
-        type="text"
-        inputMode={integer ? "numeric" : "decimal"}
-        className="stepper-input measured"
-        aria-label={ariaLabel}
-        disabled={disabled}
-        value={focused ? draft : formatNumericValue(value, integer)}
-        onFocus={(e) => {
-          setFocused(true);
-          setDraft(formatNumericValue(value, integer));
-          const target = e.currentTarget;
-          window.requestAnimationFrame(() => target.select());
-        }}
-        onBlur={() => {
-          setFocused(false);
-          commitRaw(draft);
-        }}
-        onChange={(e) => handleTextChange(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowUp") {
-            e.preventDefault();
-            applyStep(1);
-          } else if (e.key === "ArrowDown") {
-            e.preventDefault();
-            applyStep(-1);
-          } else if (e.key === "Enter") {
+      <span className={`stepper-value ${suffix ? "stepper-value--unit" : ""}`}>
+        <input
+          id={id}
+          type="text"
+          inputMode={integer ? "numeric" : "decimal"}
+          className="stepper-input measured"
+          aria-label={ariaLabel}
+          disabled={disabled}
+          value={focused ? draft : formatNumericValue(value, integer)}
+          onFocus={(e) => {
+            setFocused(true);
+            setDraft(formatNumericValue(value, integer));
+            const target = e.currentTarget;
+            window.requestAnimationFrame(() => target.select());
+          }}
+          onBlur={() => {
+            setFocused(false);
             commitRaw(draft);
-          }
-        }}
-      />
-
-      {suffix && <span className="stepper-suffix">{suffix}</span>}
+          }}
+          onChange={(e) => handleTextChange(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowUp") {
+              e.preventDefault();
+              applyStep(1);
+            } else if (e.key === "ArrowDown") {
+              e.preventDefault();
+              applyStep(-1);
+            } else if (e.key === "Enter") {
+              commitRaw(draft);
+            }
+          }}
+        />
+        {suffix && <span className="stepper-suffix">{suffix}</span>}
+      </span>
 
       <button
         type="button"

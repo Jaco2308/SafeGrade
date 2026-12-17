@@ -348,6 +348,7 @@ pub async fn call_structured_json(
     temperature: f64,
     system_msg: String,
     user_msg: String,
+    allow_web_search: bool,
     cancel: CancellationToken,
     on_progress: Option<Arc<dyn Fn(AiAuthorProgressEvent) + Send + Sync>>,
 ) -> Result<(AiProviderId, String), AppError> {
@@ -403,8 +404,10 @@ pub async fn call_structured_json(
                 &settings.agy_path,
                 &model,
                 schema,
+                json_skeleton_hint,
                 system_msg,
                 user_msg,
+                allow_web_search,
                 cancel,
                 on_progress,
             )
@@ -417,8 +420,10 @@ pub async fn call_structured_json(
                 &model,
                 &api_key,
                 &schema,
+                json_skeleton_hint.as_deref(),
                 &system_msg,
                 &user_msg,
+                allow_web_search,
                 &cancel,
             )
             .await?;
@@ -432,8 +437,10 @@ pub async fn call_structured_json(
                 &model,
                 &api_key,
                 &schema,
+                json_skeleton_hint.as_deref(),
                 &system_msg,
                 &user_msg,
+                allow_web_search,
                 &cancel,
             )
             .await?;
@@ -447,8 +454,10 @@ pub async fn call_structured_json(
                 &model,
                 &api_key,
                 &schema,
+                json_skeleton_hint.as_deref(),
                 &system_msg,
                 &user_msg,
+                allow_web_search,
                 &cancel,
             )
             .await?;
@@ -470,8 +479,10 @@ pub async fn call_structured_json(
                 &model,
                 api_key.as_deref(),
                 &schema,
+                json_skeleton_hint.as_deref(),
                 &system_msg,
                 &user_msg,
+                allow_web_search,
                 &cancel,
             )
             .await?;
@@ -485,8 +496,10 @@ pub async fn call_structured_json(
                 &settings.claude_cli_path,
                 &model,
                 &schema,
+                json_skeleton_hint.as_deref(),
                 &system_msg,
                 &user_msg,
+                allow_web_search,
                 &cancel,
             )
             .await?;
@@ -500,8 +513,10 @@ pub async fn call_structured_json(
                 &settings.codex_cli_path,
                 &model,
                 &schema,
+                json_skeleton_hint.as_deref(),
                 &system_msg,
                 &user_msg,
+                allow_web_search,
                 &cancel,
             )
             .await?;
@@ -515,8 +530,10 @@ pub async fn call_structured_json(
                 &settings.gemini_cli_path,
                 &model,
                 &schema,
+                json_skeleton_hint.as_deref(),
                 &system_msg,
                 &user_msg,
+                allow_web_search,
                 &cancel,
             )
             .await?;

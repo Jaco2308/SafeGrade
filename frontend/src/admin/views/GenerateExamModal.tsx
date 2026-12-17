@@ -47,8 +47,15 @@ export function GenerateExamModal({
   const [difficulty, setDifficulty] = useState<
     "base" | "intermedio" | "avanzato"
   >("intermedio");
+  const [passThresholdPct, setPassThresholdPct] = useState(60);
+  const [gradeRounding, setGradeRounding] = useState(0.25);
+  const [shuffleQuestions, setShuffleQuestions] = useState(false);
+  const [shuffleOptions, setShuffleOptions] = useState(false);
+  const [lockSections, setLockSections] = useState(false);
+  const [renderPromptCodeAsImage, setRenderPromptCodeAsImage] = useState(false);
   const [includeSolutions, setIncludeSolutions] = useState(true);
   const [includeRubricCriteria, setIncludeRubricCriteria] = useState(true);
+  const [allowWebSearch, setAllowWebSearch] = useState(true);
   const [pastedOpen, setPastedOpen] = useState(false);
 
   const [providers, setProviders] = useState<AiProviderStatusItem[]>([]);
@@ -101,6 +108,14 @@ export function GenerateExamModal({
       const initial = pickInitialProvider(loadedProviders, settings.ai_provider);
       setAiProvider(initial.providerId);
       setSelectedModel(initial.model);
+      const parsedThreshold = Number(settings.default_pass_threshold);
+      if (Number.isFinite(parsedThreshold) && parsedThreshold >= 1 && parsedThreshold <= 99) {
+        setPassThresholdPct(Math.round(parsedThreshold));
+      }
+      const parsedRounding = Number(settings.default_rounding);
+      if (parsedRounding === 0.1 || parsedRounding === 0.25 || parsedRounding === 0.5) {
+        setGradeRounding(parsedRounding);
+      }
     } catch {
       // Keep defaults
     }
@@ -145,6 +160,13 @@ export function GenerateExamModal({
         difficulty,
         include_solutions: includeSolutions,
         include_rubric_criteria: includeRubricCriteria,
+        allow_web_search: allowWebSearch,
+        pass_threshold_pct: passThresholdPct,
+        grade_rounding: gradeRounding,
+        shuffle_questions: shuffleQuestions,
+        shuffle_options: shuffleOptions,
+        lock_sections: lockSections,
+        render_prompt_code_as_image: renderPromptCodeAsImage,
         model_override:
           aiProvider === "auto" ? null : selectedModel.trim() || null,
         provider: aiProvider,
@@ -229,7 +251,21 @@ export function GenerateExamModal({
     setSaving(true);
     setErrorMsg("");
     try {
-      const saved = await api.saveExam(preview.exam);
+      const examToSave = {
+        ...preview.exam,
+        pass_threshold_pct: passThresholdPct,
+        grade_rounding: gradeRounding,
+        shuffle_questions: shuffleQuestions,
+        shuffle_options: shuffleOptions,
+        lock_sections: lockSections,
+        render_prompt_code_as_image: renderPromptCodeAsImage,
+        grading_grid: {
+          ...preview.exam.grading_grid,
+          pass_threshold_pct: passThresholdPct,
+          grade_rounding: gradeRounding,
+        },
+      };
+      const saved = await api.saveExam(examToSave);
       setPreview(null);
       setSourceFiles([]);
       setContextPrompt("");
@@ -388,7 +424,7 @@ export function GenerateExamModal({
           </div>
           <div className="field">
             <label className="field-label" htmlFor="gen-duration">
-              Durata e livello
+              Durata (min) e livello
             </label>
             <div className="input-action-row">
               <NumericStepper
@@ -398,7 +434,6 @@ export function GenerateExamModal({
                 min={5}
                 max={600}
                 step={5}
-                suffix="min"
                 ariaLabel="Durata in minuti"
                 onChange={setDurationMinutes}
               />
@@ -440,6 +475,34 @@ export function GenerateExamModal({
                 )
               )}
             </select>
+          </div>
+
+          <div className="field">
+            <label className="field-label" htmlFor="gen-threshold">
+              Sufficienza (%) e arrotondamento
+            </label>
+            <div className="input-action-row">
+              <NumericStepper
+                id="gen-threshold"
+                integer
+                min={1}
+                max={99}
+                step={5}
+                value={passThresholdPct}
+                ariaLabel="Soglia sufficienza percentuale"
+                onChange={setPassThresholdPct}
+              />
+              <select
+                aria-label="Arrotondamento voto"
+                className="select measured"
+                value={gradeRounding}
+                onChange={(e) => setGradeRounding(Number(e.target.value) || 0.25)}
+              >
+                <option value={0.25}>0.25</option>
+                <option value={0.5}>0.50</option>
+                <option value={0.1}>0.10</option>
+              </select>
+            </div>
           </div>
         </div>
 
@@ -522,23 +585,77 @@ export function GenerateExamModal({
           )}
         </div>
 
-        <div className="checkbox-group">
-          <label className="checkbox-row">
-            <input
-              type="checkbox"
-              checked={includeRubricCriteria}
-              onChange={(e) => setIncludeRubricCriteria(e.target.checked)}
-            />
-            Genera criteri parziali di griglia
-          </label>
-          <label className="checkbox-row">
-            <input
-              type="checkbox"
-              checked={includeSolutions}
-              onChange={(e) => setIncludeSolutions(e.target.checked)}
-            />
-            Genera soluzioni di riferimento
-          </label>
+        <div className="field">
+          <span className="field-label">Opzioni di generazione AI</span>
+          <div className="checkbox-group">
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={includeRubricCriteria}
+                onChange={(e) => setIncludeRubricCriteria(e.target.checked)}
+              />
+              Genera criteri parziali di griglia
+            </label>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={includeSolutions}
+                onChange={(e) => setIncludeSolutions(e.target.checked)}
+              />
+              Genera soluzioni di riferimento
+            </label>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={allowWebSearch}
+                onChange={(e) => setAllowWebSearch(e.target.checked)}
+              />
+              Consenti ricerca web per fonti citate
+            </label>
+          </div>
+          <span className="field-helper">
+            {providers.find((p) => p.id === aiProvider)?.is_local
+              ? "I modelli locali offline non accedono al web; la ricerca web si attiva automaticamente sui motori cloud e CLI."
+              : "Ricerca web in sola lettura per verificare indici o fonti citate (es. lezioni W3Schools); zero accesso ai file del PC."}
+          </span>
+        </div>
+
+        <div className="field">
+          <span className="field-label">Impostazioni verifica</span>
+          <div className="checkbox-group">
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={shuffleQuestions}
+                onChange={(e) => setShuffleQuestions(e.target.checked)}
+              />
+              Mescola ordine domande
+            </label>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={shuffleOptions}
+                onChange={(e) => setShuffleOptions(e.target.checked)}
+              />
+              Mescola opzioni risposte chiuse
+            </label>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={lockSections}
+                onChange={(e) => setLockSections(e.target.checked)}
+              />
+              Dividi e blocca teoria prima del codice (opzionale)
+            </label>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={renderPromptCodeAsImage}
+                onChange={(e) => setRenderPromptCodeAsImage(e.target.checked)}
+              />
+              Mostra codice nei testi come immagine
+            </label>
+          </div>
         </div>
 
         <div className="row-gap-xs">
@@ -567,12 +684,14 @@ export function GenerateExamModal({
                 Annulla
               </button>
               <span className="field-helper measured" role="status">
-                {streamProgress && streamProgress.tokens > 0
-                  ? streamProgress.tokens_per_sec &&
-                    streamProgress.tokens_per_sec > 0
-                    ? `${streamProgress.tokens} token · ${streamProgress.tokens_per_sec.toFixed(1)} tok/s`
-                    : `${streamProgress.tokens} token generati…`
-                  : "Elaborazione in corso…"}
+                {streamProgress?.status === "searching"
+                  ? "Ricerca web in corso…"
+                  : streamProgress && streamProgress.tokens > 0
+                    ? streamProgress.tokens_per_sec &&
+                      streamProgress.tokens_per_sec > 0
+                      ? `${streamProgress.tokens} token · ${streamProgress.tokens_per_sec.toFixed(1)} tok/s`
+                      : `${streamProgress.tokens} token generati…`
+                    : "Elaborazione in corso…"}
               </span>
             </>
           )}

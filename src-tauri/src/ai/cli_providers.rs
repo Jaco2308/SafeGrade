@@ -223,18 +223,33 @@ pub async fn check_cli_status(kind: ExternalCliKind, custom_path: &str) -> Exter
     }
 }
 
-/// Builds strict zero-tool arguments for Claude Code CLI (`I25`).
-pub fn build_claude_lockdown_args(schema_compact: &str, model: Option<&str>) -> Vec<String> {
+/// Builds strict lockdown arguments for Claude Code CLI (`I25`).
+/// When `allow_web_search` is true (strictly exam generation), permits only read-only `WebSearch`
+/// while denying all shell, file, browser, and agent tools.
+pub fn build_claude_lockdown_args(
+    schema_compact: &str,
+    model: Option<&str>,
+    allow_web_search: bool,
+) -> Vec<String> {
     let mut args = vec![
         "-p".to_string(),
         "--bare".to_string(),
         "--output-format".to_string(),
         "json".to_string(),
-        "--disallowedTools".to_string(),
-        "*".to_string(),
-        "--json-schema".to_string(),
-        schema_compact.to_string(),
     ];
+    if allow_web_search {
+        args.push("--allowedTools".to_string());
+        args.push("WebSearch".to_string());
+        args.push("--disallowedTools".to_string());
+        args.push(
+            "Bash,Edit,Write,Read,Glob,Grep,NotebookEdit,WebFetch,Agent,Task,TodoWrite".to_string(),
+        );
+    } else {
+        args.push("--disallowedTools".to_string());
+        args.push("*".to_string());
+    }
+    args.push("--json-schema".to_string());
+    args.push(schema_compact.to_string());
     if let Some(m) = model {
         args.push("--model".to_string());
         args.push(m.to_string());
@@ -242,11 +257,13 @@ pub fn build_claude_lockdown_args(schema_compact: &str, model: Option<&str>) -> 
     args
 }
 
-/// Builds strict read-only no-network arguments for OpenAI Codex CLI (`I25`).
+/// Builds strict read-only arguments for OpenAI Codex CLI (`I25`).
+/// Keeps `--sandbox read-only` always; enables web search only when `allow_web_search` is true.
 pub fn build_codex_lockdown_args(
     schema_file: &Path,
     output_file: &Path,
     model: Option<&str>,
+    allow_web_search: bool,
 ) -> Vec<String> {
     let mut args = vec![
         "exec".to_string(),
@@ -256,7 +273,11 @@ pub fn build_codex_lockdown_args(
         "--color".to_string(),
         "never".to_string(),
         "-c".to_string(),
-        "permissions.network.enabled=false".to_string(),
+        if allow_web_search {
+            "features.web_search_request=true".to_string()
+        } else {
+            "permissions.network.enabled=false".to_string()
+        },
         "--output-schema".to_string(),
         schema_file.display().to_string(),
         "-o".to_string(),
@@ -272,6 +293,21 @@ pub fn build_codex_lockdown_args(
 
 /// Builds strict deny-all-tools policy TOML and arguments for Gemini CLI (`I25`).
 pub const GEMINI_DENY_ALL_POLICY_TOML: &str = "\
+[[rule]]\n\
+toolName = \"*\"\n\
+decision = \"deny\"\n\
+priority = 999\n";
+
+/// Allows only read-only Google Web Search while denying all local shell/file/MCP tools.
+pub const GEMINI_WEB_SEARCH_ONLY_POLICY_TOML: &str = "\
+[[rule]]\n\
+toolName = \"google_web_search\"\n\
+decision = \"allow\"\n\
+priority = 1000\n\n\
+[[rule]]\n\
+toolName = \"web_search\"\n\
+decision = \"allow\"\n\
+priority = 1000\n\n\
 [[rule]]\n\
 toolName = \"*\"\n\
 decision = \"deny\"\n\
@@ -427,13 +463,16 @@ async fn run_cli_with_stdin(
     Ok((status.success(), out_str, err_str))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn call_external_cli_structured_json(
     kind: ExternalCliKind,
     custom_path: &str,
     model: &str,
     schema: &serde_json::Value,
+    json_skeleton_hint: Option<&str>,
     system_msg: &str,
     user_msg: &str,
+    allow_web_search: bool,
     cancel: &CancellationToken,
 ) -> Result<String, AppError> {
     let _sleep_guard = SleepInhibitor::acquire();
@@ -453,18 +492,29 @@ pub async fn call_external_cli_structured_json(
 
     let (tmp_dir, _guard) = create_isolated_temp_dir(kind.binary_stem())?;
     let schema_compact = serde_json::to_string(schema)?;
+    let tool_policy = if allow_web_search {
+        "Puoi usare SOLO la ricerca web in sola lettura se il docente cita un indice o una fonte online specifica; NON leggere/scrivere file né eseguire comandi. Rispondi esclusivamente con JSON valido conforme allo schema"
+    } else {
+        "NON usare alcun tool, non leggere né scrivere file, non eseguire comandi; rispondi esclusivamente con JSON valido conforme allo schema"
+    };
+    let skeleton_block = json_skeleton_hint
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("\n\nESEMPIO STRUTTURA JSON:\n{s}"))
+        .unwrap_or_default();
     let combined_prompt = format!(
-        "ISTRUZIONI DI SISTEMA VINCOLANTI (NON usare alcun tool, non leggere né scrivere file, non eseguire comandi; rispondi esclusivamente con JSON valido conforme allo schema):\n\
+        "ISTRUZIONI DI SISTEMA VINCOLANTI ({tool_policy}):\n\
          {system_msg}\n\n\
          SCHEMA JSON OBBLIGATORIO:\n\
-         {schema_compact}\n\n\
+         {schema_compact}{skeleton_block}\n\n\
          ---\n\n\
          {user_msg}"
     );
 
     match kind {
         ExternalCliKind::Claude => {
-            let args = build_claude_lockdown_args(&schema_compact, safe_model.as_deref());
+            let args =
+                build_claude_lockdown_args(&schema_compact, safe_model.as_deref(), allow_web_search);
             let (ok, stdout, stderr) =
                 run_cli_with_stdin(&bin, &args, &tmp_dir, &combined_prompt, &[], cancel).await?;
             if !ok {
@@ -484,8 +534,12 @@ pub async fn call_external_cli_structured_json(
             let out_file = tmp_dir.join("output.json");
             let strict_schema = crate::ai::http_providers::prepare_openai_strict_schema(schema);
             std::fs::write(&schema_file, serde_json::to_vec(&strict_schema)?)?;
-            let args =
-                build_codex_lockdown_args(&schema_file, &out_file, safe_model.as_deref());
+            let args = build_codex_lockdown_args(
+                &schema_file,
+                &out_file,
+                safe_model.as_deref(),
+                allow_web_search,
+            );
             let (ok, stdout, stderr) = run_cli_with_stdin(
                 &bin,
                 &args,
@@ -515,8 +569,13 @@ pub async fn call_external_cli_structured_json(
             ))
         }
         ExternalCliKind::Gemini => {
-            let policy_file = tmp_dir.join("deny_all.toml");
-            std::fs::write(&policy_file, GEMINI_DENY_ALL_POLICY_TOML)?;
+            let policy_file = tmp_dir.join("policy.toml");
+            let policy = if allow_web_search {
+                GEMINI_WEB_SEARCH_ONLY_POLICY_TOML
+            } else {
+                GEMINI_DENY_ALL_POLICY_TOML
+            };
+            std::fs::write(&policy_file, policy)?;
             let args = build_gemini_lockdown_args(&policy_file, safe_model.as_deref());
             let (ok, stdout, stderr) =
                 run_cli_with_stdin(&bin, &args, &tmp_dir, &combined_prompt, &[], cancel).await?;
@@ -537,26 +596,43 @@ mod tests {
 
     #[test]
     fn test_cli_lockdown_args_enforce_zero_tools_and_sandbox() {
-        let claude = build_claude_lockdown_args("{\"type\":\"object\"}", Some("sonnet"));
+        let claude = build_claude_lockdown_args("{\"type\":\"object\"}", Some("sonnet"), false);
         assert!(claude.contains(&"--bare".to_string()));
         assert!(claude.contains(&"--disallowedTools".to_string()));
         assert!(claude.contains(&"*".to_string()));
         assert!(claude.contains(&"--json-schema".to_string()));
 
+        let claude_web = build_claude_lockdown_args("{\"type\":\"object\"}", Some("sonnet"), true);
+        assert!(claude_web.contains(&"--allowedTools".to_string()));
+        assert!(claude_web.contains(&"WebSearch".to_string()));
+        assert!(claude_web.iter().any(|a| a.contains("Bash")));
+
         let codex = build_codex_lockdown_args(
             Path::new("/tmp/s.json"),
             Path::new("/tmp/o.json"),
             Some("o4-mini"),
+            false,
         );
         assert!(codex.contains(&"--sandbox".to_string()));
         assert!(codex.contains(&"read-only".to_string()));
         assert!(codex.contains(&"permissions.network.enabled=false".to_string()));
         assert!(codex.contains(&"--output-schema".to_string()));
 
+        let codex_web = build_codex_lockdown_args(
+            Path::new("/tmp/s.json"),
+            Path::new("/tmp/o.json"),
+            Some("o4-mini"),
+            true,
+        );
+        assert!(codex_web.contains(&"read-only".to_string()));
+        assert!(codex_web.contains(&"features.web_search_request=true".to_string()));
+
         let gemini = build_gemini_lockdown_args(Path::new("/tmp/deny.toml"), Some("gemini-2.5-pro"));
         assert!(gemini.contains(&"--approval-mode=default".to_string()));
         assert!(gemini.contains(&"--policy".to_string()));
         assert!(GEMINI_DENY_ALL_POLICY_TOML.contains("decision = \"deny\""));
+        assert!(GEMINI_WEB_SEARCH_ONLY_POLICY_TOML.contains("google_web_search"));
+        assert!(GEMINI_WEB_SEARCH_ONLY_POLICY_TOML.contains("decision = \"deny\""));
     }
 
     #[test]

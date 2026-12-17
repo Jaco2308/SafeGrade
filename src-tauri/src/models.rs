@@ -1070,6 +1070,20 @@ pub struct GenerateExamRequest {
     pub include_solutions: bool,
     #[serde(default = "default_true")]
     pub include_rubric_criteria: bool,
+    #[serde(default = "default_true")]
+    pub allow_web_search: bool,
+    #[serde(default)]
+    pub pass_threshold_pct: Option<f64>,
+    #[serde(default)]
+    pub grade_rounding: Option<f64>,
+    #[serde(default)]
+    pub shuffle_questions: bool,
+    #[serde(default)]
+    pub shuffle_options: bool,
+    #[serde(default)]
+    pub lock_sections: bool,
+    #[serde(default)]
+    pub render_prompt_code_as_image: bool,
     #[serde(default)]
     pub model_override: Option<String>,
     #[serde(default)]

@@ -43,7 +43,6 @@ import {
 interface ExamEditorProps {
   initialExam: SaveExamInput;
   onSaved: (saved: ExamDetail) => void;
-  onDeleted: (deletedTitle: string) => void;
   onBack: () => void;
   onDirtyChange?: (dirty: boolean) => void;
   registerSaveBeforeLeave?: (fn: (() => Promise<boolean>) | null) => void;
@@ -1296,7 +1295,6 @@ function QuestionAccordionCard({
 export function ExamEditor({
   initialExam,
   onSaved,
-  onDeleted,
   onBack,
   onDirtyChange,
   registerSaveBeforeLeave,
@@ -1321,13 +1319,10 @@ export function ExamEditor({
   const [uploadingImage, setUploadingImage] = useState(false);
 
   const [saving, setSaving] = useState(false);
-  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
-  const [deleting, setDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [statusMsg, setStatusMsg] = useState("");
 
-  const deleteDialogRef = useRef<HTMLDialogElement | null>(null);
   const leaveDialogRef = useRef<HTMLDialogElement | null>(null);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const saveRef = useRef<() => Promise<boolean>>(async () => false);
@@ -1408,13 +1403,6 @@ export function ExamEditor({
       cancelled = true;
     };
   }, [draft.id]);
-
-  useEffect(() => {
-    const dlg = deleteDialogRef.current;
-    if (!dlg) return;
-    if (confirmDeleteOpen && !dlg.open) dlg.showModal();
-    else if (!confirmDeleteOpen && dlg.open) dlg.close();
-  }, [confirmDeleteOpen]);
 
   useEffect(() => {
     if (!exportMenuOpen) return;
@@ -1885,22 +1873,6 @@ export function ExamEditor({
     }
   }
 
-  async function handleConfirmDelete() {
-    if (!draft.id) return;
-    setDeleting(true);
-    setErrorMsg("");
-    try {
-      await api.deleteExam(draft.id);
-      setConfirmDeleteOpen(false);
-      onDeleted(draft.title || "Verifica");
-    } catch (err) {
-      setErrorMsg(getErrorMessage(err, "Eliminazione verifica non riuscita."));
-      setConfirmDeleteOpen(false);
-    } finally {
-      setDeleting(false);
-    }
-  }
-
   const totalPoints = slots.reduce(
     (acc, slot) => acc + (slot.items[0]?.question.max_points ?? 0),
     0
@@ -2029,22 +2001,10 @@ export function ExamEditor({
               </div>
             )}
 
-            {draft.id && (
-              <button
-                type="button"
-                className="btn btn--danger"
-                disabled={saving || deleting}
-                onClick={() => setConfirmDeleteOpen(true)}
-              >
-                <Trash2 size={16} aria-hidden="true" />
-                Elimina
-              </button>
-            )}
-
             <button
               type="button"
               className={`btn btn--primary ${saving ? "is-loading" : ""}`}
-              disabled={saving || deleting}
+              disabled={saving}
               onClick={() => void handleSave()}
             >
               <Save size={16} aria-hidden="true" />
@@ -2106,7 +2066,6 @@ export function ExamEditor({
                 min={5}
                 max={600}
                 step={5}
-                suffix="min"
                 value={draft.duration_minutes}
                 ariaLabel="Durata verifica in minuti"
                 onChange={(val) =>
@@ -2125,7 +2084,6 @@ export function ExamEditor({
                   min={1}
                   max={99}
                   step={5}
-                  suffix="%"
                   value={draft.pass_threshold_pct}
                   ariaLabel="Soglia sufficienza percentuale"
                   onChange={(pct) =>
@@ -2396,41 +2354,6 @@ export function ExamEditor({
           )}
         </div>
       )}
-
-      <dialog
-        ref={deleteDialogRef}
-        className="modal-dialog"
-        aria-labelledby="editor-delete-exam-title"
-        onCancel={(e) => {
-          e.preventDefault();
-          setConfirmDeleteOpen(false);
-        }}
-      >
-        <div className="stack-md">
-          <h2 id="editor-delete-exam-title">Elimina verifica</h2>
-          <p>
-            Vuoi eliminare la verifica “{draft.title || "Nuova verifica"}”? Le sessioni già svolte mantengono lo snapshot storico.
-          </p>
-          <div className="modal-actions">
-            <button
-              type="button"
-              className="btn"
-              disabled={deleting}
-              onClick={() => setConfirmDeleteOpen(false)}
-            >
-              Annulla
-            </button>
-            <button
-              type="button"
-              className={`btn btn--danger ${deleting ? "is-loading" : ""}`}
-              disabled={deleting}
-              onClick={() => void handleConfirmDelete()}
-            >
-              Elimina verifica
-            </button>
-          </div>
-        </div>
-      </dialog>
 
       <dialog
         ref={leaveDialogRef}
