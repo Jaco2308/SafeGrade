@@ -372,7 +372,12 @@ pub fn import_offline_submission(
         .find(|s| s.id == submission_id)
         .ok_or_else(|| AppError::NotFound("Consegna importata non trovata.".to_string()))?;
 
-    write_best_effort_submission_json(
+    let also_docs = queries::get_settings(conn)
+        .map(|s| s.backup_to_documents)
+        .unwrap_or(false);
+    write_best_effort_submission_json_with_config(
+        None,
+        also_docs,
         &internal.record.id,
         &rec.id,
         &rec.student_last_name,
@@ -388,7 +393,39 @@ pub fn import_offline_submission(
     Ok(rec)
 }
 
-fn default_backup_root() -> Option<PathBuf> {
+pub fn import_offline_submission_with_backup_dir(
+    conn: &mut Connection,
+    session_id: &str,
+    raw_json: &str,
+    data_dir: &std::path::Path,
+) -> Result<SubmissionRecord, AppError> {
+    let rec = import_offline_submission(conn, session_id, raw_json)?;
+    let internal = queries::get_session_internal_by_id(conn, session_id)?;
+    let verified = verify_and_decode_consegna(conn, session_id, raw_json)?;
+    let bounded_events: Vec<ClientEvent> = verified
+        .payload
+        .client_events
+        .into_iter()
+        .take(queries::MAX_CLIENT_EVENTS)
+        .collect();
+    write_best_effort_submission_json_with_config(
+        Some(data_dir),
+        false,
+        &internal.record.id,
+        &rec.id,
+        &rec.student_last_name,
+        &rec.student_first_name,
+        &rec.submitted_at.clone().unwrap_or_else(|| Utc::now().to_rfc3339()),
+        rec.status.as_str(),
+        rec.closed_points,
+        rec.max_points,
+        &verified.payload.answers,
+        &bounded_events,
+    );
+    Ok(rec)
+}
+
+fn documents_backup_root() -> Option<PathBuf> {
     crate::platform::user_home_dir().map(|home| {
         home.join("Documents")
             .join("SafeGrade")
@@ -396,10 +433,13 @@ fn default_backup_root() -> Option<PathBuf> {
     })
 }
 
-/// Best-effort backup copy to `~/Documents/SafeGrade/consegne/<session>/<sanitized_student>__<id>.json`.
+/// Best-effort backup copy into local `app_data_dir/backups/consegne/<session>/...json` (`0700`/`0600`),
+/// plus optional mirror in `~/Documents/SafeGrade/consegne/` ONLY when explicitly enabled in Settings.
 /// Never propagates errors to student HTTP responses.
 #[allow(clippy::too_many_arguments)]
-pub fn write_best_effort_submission_json(
+pub fn write_best_effort_submission_json_with_config(
+    data_dir: Option<&std::path::Path>,
+    also_backup_to_documents: bool,
     session_id: &str,
     submission_id: &str,
     student_last_name: &str,
@@ -411,22 +451,39 @@ pub fn write_best_effort_submission_json(
     answers: &HashMap<String, StudentAnswer>,
     client_events: &[ClientEvent],
 ) {
-    let Some(root) = default_backup_root() else {
-        return;
-    };
-    let _ = write_best_effort_in_dir(
-        &root,
-        session_id,
-        submission_id,
-        student_last_name,
-        student_first_name,
-        submitted_at,
-        status,
-        closed_points,
-        max_points,
-        answers,
-        client_events,
-    );
+    if let Some(dir) = data_dir {
+        let local_root = dir.join("backups").join("consegne");
+        let _ = write_best_effort_in_dir(
+            &local_root,
+            session_id,
+            submission_id,
+            student_last_name,
+            student_first_name,
+            submitted_at,
+            status,
+            closed_points,
+            max_points,
+            answers,
+            client_events,
+        );
+    }
+    if also_backup_to_documents {
+        if let Some(docs_root) = documents_backup_root() {
+            let _ = write_best_effort_in_dir(
+                &docs_root,
+                session_id,
+                submission_id,
+                student_last_name,
+                student_first_name,
+                submitted_at,
+                status,
+                closed_points,
+                max_points,
+                answers,
+                client_events,
+            );
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

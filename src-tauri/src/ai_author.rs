@@ -357,6 +357,21 @@ struct RawAiQuestion {
     rubric_criteria: Vec<RawAiCriterion>,
     #[serde(default)]
     reference_solution: String,
+    #[serde(default)]
+    variant_group_id: String,
+    #[serde(default)]
+    variant_label: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum RawAiGeneratedEntry {
+    Slot {
+        #[serde(default)]
+        max_points: f64,
+        variants: Vec<RawAiQuestion>,
+    },
+    Single(RawAiQuestion),
 }
 
 #[derive(Debug, Deserialize)]
@@ -384,11 +399,11 @@ struct RawAiTypedExamOutput {
     #[serde(default)]
     grading_guidelines: String,
     #[serde(default)]
-    closed_questions: Vec<RawAiQuestion>,
+    closed_questions: Vec<RawAiGeneratedEntry>,
     #[serde(default)]
-    open_questions: Vec<RawAiQuestion>,
+    open_questions: Vec<RawAiGeneratedEntry>,
     #[serde(default)]
-    code_questions: Vec<RawAiQuestion>,
+    code_questions: Vec<RawAiGeneratedEntry>,
     #[serde(default)]
     questions: Vec<RawAiQuestion>,
 }
@@ -404,6 +419,27 @@ pub fn generate_exam_json_schema(
     include_rubric_criteria: bool,
     include_solutions: bool,
 ) -> serde_json::Value {
+    generate_exam_json_schema_with_variants(
+        closed_count,
+        open_count,
+        code_count,
+        1,
+        code_language,
+        include_rubric_criteria,
+        include_solutions,
+    )
+}
+
+pub fn generate_exam_json_schema_with_variants(
+    closed_count: usize,
+    open_count: usize,
+    code_count: usize,
+    variants_per_question: usize,
+    code_language: &str,
+    include_rubric_criteria: bool,
+    include_solutions: bool,
+) -> serde_json::Value {
+    let variants = variants_per_question.clamp(1, 5);
     let mut props = serde_json::Map::new();
     props.insert("title".to_string(), serde_json::json!({ "type": "string" }));
     props.insert("subject".to_string(), serde_json::json!({ "type": "string" }));
@@ -431,6 +467,42 @@ pub fn generate_exam_json_schema(
         },
         "required": ["label", "max_points", "description"]
     });
+
+    let wrap_item = |item_props: serde_json::Map<String, serde_json::Value>,
+                     item_req: Vec<&'static str>|
+     -> serde_json::Value {
+        if variants <= 1 {
+            serde_json::json!({
+                "type": "object",
+                "properties": item_props,
+                "required": item_req
+            })
+        } else {
+            let mut variant_props = item_props;
+            variant_props.remove("max_points");
+            let variant_req: Vec<&'static str> = item_req
+                .into_iter()
+                .filter(|k| *k != "max_points")
+                .collect();
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "max_points": { "type": "number" },
+                    "variants": {
+                        "type": "array",
+                        "minItems": variants,
+                        "maxItems": variants,
+                        "items": {
+                            "type": "object",
+                            "properties": variant_props,
+                            "required": variant_req
+                        }
+                    }
+                },
+                "required": ["max_points", "variants"]
+            })
+        }
+    };
 
     if closed_count > 0 {
         let mut c_props = serde_json::Map::new();
@@ -468,11 +540,7 @@ pub fn generate_exam_json_schema(
                 "type": "array",
                 "minItems": closed_count,
                 "maxItems": closed_count,
-                "items": {
-                    "type": "object",
-                    "properties": c_props,
-                    "required": c_req
-                }
+                "items": wrap_item(c_props, c_req)
             }),
         );
         root_required.push("closed_questions");
@@ -508,11 +576,7 @@ pub fn generate_exam_json_schema(
                 "type": "array",
                 "minItems": open_count,
                 "maxItems": open_count,
-                "items": {
-                    "type": "object",
-                    "properties": o_props,
-                    "required": o_req
-                }
+                "items": wrap_item(o_props, o_req)
             }),
         );
         root_required.push("open_questions");
@@ -562,11 +626,7 @@ pub fn generate_exam_json_schema(
                 "type": "array",
                 "minItems": code_count,
                 "maxItems": code_count,
-                "items": {
-                    "type": "object",
-                    "properties": k_props,
-                    "required": k_req
-                }
+                "items": wrap_item(k_props, k_req)
             }),
         );
         root_required.push("code_questions");
@@ -768,46 +828,115 @@ pub fn normalize_generated_exam_output(
         ))
     })?;
 
-    let mut combined_questions = Vec::with_capacity(
-        typed.closed_questions.len()
-            + typed.open_questions.len()
-            + typed.code_questions.len()
-            + typed.questions.len(),
-    );
+    let mut combined_questions = Vec::new();
+
+    let push_entries = |entries: Vec<RawAiGeneratedEntry>,
+                        q_type_str: &str,
+                        fallback_lang: Option<&str>,
+                        out: &mut Vec<RawAiQuestion>| {
+        for entry in entries {
+            match entry {
+                RawAiGeneratedEntry::Single(mut q) => {
+                    q.q_type = q_type_str.to_string();
+                    if q_type_str == "closed" {
+                        q.code_language = None;
+                        q.starter_code = None;
+                        q.rubric_criteria.clear();
+                    } else if q_type_str == "open" {
+                        q.options.clear();
+                        q.correct_option_indices.clear();
+                        q.code_language = None;
+                        q.starter_code = None;
+                    } else {
+                        q.options.clear();
+                        q.correct_option_indices.clear();
+                        if q.code_language
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .is_none()
+                        {
+                            q.code_language = fallback_lang.map(str::to_string);
+                        }
+                    }
+                    out.push(q);
+                }
+                RawAiGeneratedEntry::Slot {
+                    max_points,
+                    variants,
+                } => {
+                    let non_empty: Vec<RawAiQuestion> = variants
+                        .into_iter()
+                        .filter(|v| !v.prompt_md.trim().is_empty())
+                        .collect();
+                    if non_empty.is_empty() {
+                        continue;
+                    }
+                    let slot_pts = if max_points.is_finite() && max_points > 0.0 {
+                        round2(max_points.clamp(0.25, 1000.0))
+                    } else {
+                        non_empty
+                            .first()
+                            .filter(|q| q.max_points.is_finite() && q.max_points > 0.0)
+                            .map(|q| round2(q.max_points.clamp(0.25, 1000.0)))
+                            .unwrap_or(if q_type_str == "closed" { 1.0 } else { 3.0 })
+                    };
+                    let multi = non_empty.len() > 1;
+                    let gid = if multi {
+                        format!("vg_{}", &uuid::Uuid::new_v4().simple().to_string()[..12])
+                    } else {
+                        String::new()
+                    };
+                    for (v_idx, mut q) in non_empty.into_iter().enumerate() {
+                        q.q_type = q_type_str.to_string();
+                        q.max_points = slot_pts;
+                        if multi {
+                            q.variant_group_id = gid.clone();
+                            q.variant_label = ((b'A' + (v_idx as u8 % 26)) as char).to_string();
+                        } else {
+                            q.variant_group_id.clear();
+                            q.variant_label.clear();
+                        }
+                        if q_type_str == "closed" {
+                            q.code_language = None;
+                            q.starter_code = None;
+                            q.rubric_criteria.clear();
+                        } else if q_type_str == "open" {
+                            q.options.clear();
+                            q.correct_option_indices.clear();
+                            q.code_language = None;
+                            q.starter_code = None;
+                        } else {
+                            q.options.clear();
+                            q.correct_option_indices.clear();
+                            if q.code_language
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .is_none()
+                            {
+                                q.code_language = fallback_lang.map(str::to_string);
+                            }
+                        }
+                        out.push(q);
+                    }
+                }
+            }
+        }
+    };
 
     if !typed.closed_questions.is_empty()
         || !typed.open_questions.is_empty()
         || !typed.code_questions.is_empty()
     {
-        for mut q in typed.closed_questions {
-            q.q_type = "closed".to_string();
-            q.code_language = None;
-            q.starter_code = None;
-            q.rubric_criteria.clear();
-            combined_questions.push(q);
-        }
-        for mut q in typed.open_questions {
-            q.q_type = "open".to_string();
-            q.options.clear();
-            q.correct_option_indices.clear();
-            q.code_language = None;
-            q.starter_code = None;
-            combined_questions.push(q);
-        }
-        for mut q in typed.code_questions {
-            q.q_type = "code".to_string();
-            q.options.clear();
-            q.correct_option_indices.clear();
-            if q.code_language
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .is_none()
-            {
-                q.code_language = fallback_code_lang.map(str::to_string);
-            }
-            combined_questions.push(q);
-        }
+        push_entries(typed.closed_questions, "closed", None, &mut combined_questions);
+        push_entries(typed.open_questions, "open", None, &mut combined_questions);
+        push_entries(
+            typed.code_questions,
+            "code",
+            fallback_code_lang,
+            &mut combined_questions,
+        );
     } else {
         combined_questions = typed.questions;
     }
@@ -937,8 +1066,8 @@ fn normalize_raw_exam(
                     rubric: String::new(),
                     rubric_criteria: Vec::new(),
                     reference_solution: rq.reference_solution.trim().to_string(),
-                    variant_group_id: String::new(),
-                    variant_label: String::new(),
+                    variant_group_id: rq.variant_group_id.trim().to_string(),
+                    variant_label: rq.variant_label.trim().to_string(),
                 });
                 continue;
             }
@@ -986,13 +1115,33 @@ fn normalize_raw_exam(
             });
         }
 
+        let v_gid = rq.variant_group_id.trim().to_string();
+        let v_lbl = rq.variant_label.trim().to_string();
+
         if !criteria.is_empty() {
             let sum: f64 = round2(criteria.iter().map(|c| c.max_points).sum());
             if (sum - max_points).abs() > 0.01 && sum > 0.0 {
-                warnings.push(format!(
-                    "Domanda {q_num}: punteggio allineato automaticamente alla somma dei criteri ({sum:.2} pt)."
-                ));
-                max_points = sum;
+                if !v_gid.is_empty() {
+                    // Keep slot `max_points` identical across sibling variants by rescaling criteria proportionally.
+                    let scale = max_points / sum;
+                    let mut running = 0.0_f64;
+                    let last_idx = criteria.len() - 1;
+                    for (ci, crit) in criteria.iter_mut().enumerate() {
+                        if ci == last_idx {
+                            crit.max_points = round2((max_points - running).max(0.25));
+                        } else {
+                            let scaled = ((crit.max_points * scale * 4.0).round() / 4.0).max(0.25);
+                            let cap = (max_points - running - 0.25 * (last_idx - ci) as f64).max(0.25);
+                            crit.max_points = round2(scaled.min(cap));
+                            running = round2(running + crit.max_points);
+                        }
+                    }
+                } else {
+                    warnings.push(format!(
+                        "Domanda {q_num}: punteggio allineato automaticamente alla somma dei criteri ({sum:.2} pt)."
+                    ));
+                    max_points = sum;
+                }
             }
         }
 
@@ -1012,8 +1161,8 @@ fn normalize_raw_exam(
             rubric: rq.rubric.trim().to_string(),
             rubric_criteria: criteria,
             reference_solution: rq.reference_solution.trim().to_string(),
-            variant_group_id: String::new(),
-            variant_label: String::new(),
+            variant_group_id: v_gid,
+            variant_label: v_lbl,
         });
     }
 
@@ -1648,10 +1797,12 @@ pub async fn generate_exam_with_ai(
         .map(|l| l.as_str())
         .unwrap_or("python");
 
-    let schema = generate_exam_json_schema(
+    let variants_per_q = req.variants_per_question.clamp(1, 5);
+    let schema = generate_exam_json_schema_with_variants(
         req.closed_count,
         req.open_count,
         req.code_count,
+        variants_per_q,
         lang_str,
         req.include_rubric_criteria,
         req.include_solutions,
@@ -1659,22 +1810,42 @@ pub async fn generate_exam_with_ai(
 
     let nonce = queries::random_hex_token(12);
     let mut section_rules = Vec::new();
+    if variants_per_q > 1 {
+        section_rules.push(format!(
+            "- VARIANTI EQUIVALENTI: per OGNI singola domanda genera ESATTAMENTE {variants_per_q} varianti equivalenti nell’array `variants` (Variante A, B, …) con pari difficoltà e stesso `max_points` dello slot, MA con dati, esempi, codice o casi concreti diversi per prevenire la copiatura. Per ogni variante di domanda aperta o codice scrivi `rubric`, `rubric_criteria` (se richiesti, con somma esatta uguale al `max_points` dello slot) e `reference_solution` specifici per QUELLA variante."
+        ));
+    }
     if req.closed_count > 0 {
         section_rules.push(format!(
-            "- closed_questions: ESATTAMENTE {} domande a scelta multipla con 4 opzioni plausibili nell’array options (NON ripetere le opzioni dentro prompt_md e NON prefissarle con A/B/C/D) e 1 indice esatto 0..3 in correct_option_indices.",
-            req.closed_count
+            "- closed_questions: ESATTAMENTE {} domande a scelta multipla{} con 4 opzioni plausibili nell’array options (NON ripetere le opzioni dentro prompt_md e NON prefissarle con A/B/C/D) e 1 indice esatto 0..3 in correct_option_indices.",
+            req.closed_count,
+            if variants_per_q > 1 {
+                format!(" (ciascuna con {variants_per_q} varianti in `variants`)")
+            } else {
+                String::new()
+            }
         ));
     }
     if req.open_count > 0 {
         section_rules.push(format!(
-            "- open_questions: ESATTAMENTE {} domande teoriche/concettuali/argomentative a risposta aperta testuale (NON mettere esercizi di scrittura codice completo qui: quelli vanno in code_questions).",
-            req.open_count
+            "- open_questions: ESATTAMENTE {} domande teoriche/concettuali/argomentative a risposta aperta testuale{} (NON mettere esercizi di scrittura codice completo qui: quelli vanno in code_questions).",
+            req.open_count,
+            if variants_per_q > 1 {
+                format!(" (ciascuna con {variants_per_q} varianti in `variants`, ognuna con propri criteri di valutazione)")
+            } else {
+                String::new()
+            }
         ));
     }
     if req.code_count > 0 {
         section_rules.push(format!(
-            "- code_questions: ESATTAMENTE {} esercizi pratici di scrittura codice in \"{lang_str}\" (rispetta gli argomenti pratici richiesti dal docente, usa starter_code solo se utile altrimenti null).",
-            req.code_count
+            "- code_questions: ESATTAMENTE {} esercizi pratici di scrittura codice in \"{lang_str}\"{} (rispetta gli argomenti pratici richiesti dal docente, usa starter_code solo se utile altrimenti null).",
+            req.code_count,
+            if variants_per_q > 1 {
+                format!(" (ciascuno con {variants_per_q} varianti in `variants`, ognuna con propri criteri di valutazione)")
+            } else {
+                String::new()
+            }
         ));
     }
 
@@ -1706,8 +1877,15 @@ pub async fn generate_exam_with_ai(
     let joined_material = sanitize_untrusted_text_for_llm(&material_parts.join("\n\n"), None);
 
     let mut user_msg = format!(
-        "Composizione richiesta: {} domande chiuse, {} domande aperte, {} esercizi di codice (linguaggio: {lang_str}).\n\n",
-        req.closed_count, req.open_count, req.code_count
+        "Composizione richiesta: {} domande chiuse, {} domande aperte, {} esercizi di codice (linguaggio: {lang_str}){}.\n\n",
+        req.closed_count,
+        req.open_count,
+        req.code_count,
+        if variants_per_q > 1 {
+            format!(", con {variants_per_q} varianti equivalenti per ogni domanda (ciascuna con criteri dedicati)")
+        } else {
+            String::new()
+        }
     );
     if !req.context_prompt.trim().is_empty() {
         user_msg.push_str(&format!(
@@ -1727,50 +1905,77 @@ pub async fn generate_exam_with_ai(
     gen_skel.insert("duration_minutes".into(), serde_json::json!(duration));
     gen_skel.insert("grading_guidelines".into(), serde_json::json!("Linee guida sintetiche"));
     if req.closed_count > 0 {
-        gen_skel.insert(
-            "closed_questions".into(),
-            serde_json::json!([{
-                "prompt_md": "Domanda chiusa in italiano",
-                "options": ["Opzione 1", "Opzione 2", "Opzione 3", "Opzione 4"],
-                "correct_option_indices": [1],
-                "max_points": 1,
-                "reference_solution": if req.include_solutions { "Spiegazione breve" } else { "" }
-            }]),
-        );
+        let closed_item = serde_json::json!({
+            "prompt_md": "Domanda chiusa in italiano",
+            "options": ["Opzione 1", "Opzione 2", "Opzione 3", "Opzione 4"],
+            "correct_option_indices": [1],
+            "reference_solution": if req.include_solutions { "Spiegazione breve" } else { "" }
+        });
+        if variants_per_q > 1 {
+            gen_skel.insert(
+                "closed_questions".into(),
+                serde_json::json!([{
+                    "max_points": 1,
+                    "variants": vec![closed_item; variants_per_q]
+                }]),
+            );
+        } else {
+            let mut single = closed_item;
+            single["max_points"] = serde_json::json!(1);
+            gen_skel.insert("closed_questions".into(), serde_json::json!([single]));
+        }
     }
     if req.open_count > 0 {
-        gen_skel.insert(
-            "open_questions".into(),
-            serde_json::json!([{
-                "prompt_md": "Domanda aperta teorica in italiano",
-                "max_points": 3,
-                "rubric": "Criteri valutazione",
-                "rubric_criteria": if req.include_rubric_criteria {
-                    serde_json::json!([{"label": "Correttezza", "max_points": 3, "description": "Spiegazione completa"}])
-                } else {
-                    serde_json::json!([])
-                },
-                "reference_solution": if req.include_solutions { "Risposta modello in italiano" } else { "" }
-            }]),
-        );
+        let open_item = serde_json::json!({
+            "prompt_md": "Domanda aperta teorica in italiano",
+            "rubric": "Criteri valutazione specifici della variante",
+            "rubric_criteria": if req.include_rubric_criteria {
+                serde_json::json!([{"label": "Correttezza", "max_points": 3, "description": "Spiegazione completa"}])
+            } else {
+                serde_json::json!([])
+            },
+            "reference_solution": if req.include_solutions { "Risposta modello in italiano" } else { "" }
+        });
+        if variants_per_q > 1 {
+            gen_skel.insert(
+                "open_questions".into(),
+                serde_json::json!([{
+                    "max_points": 3,
+                    "variants": vec![open_item; variants_per_q]
+                }]),
+            );
+        } else {
+            let mut single = open_item;
+            single["max_points"] = serde_json::json!(3);
+            gen_skel.insert("open_questions".into(), serde_json::json!([single]));
+        }
     }
     if req.code_count > 0 {
-        gen_skel.insert(
-            "code_questions".into(),
-            serde_json::json!([{
-                "prompt_md": "Traccia esercizio codice in italiano",
-                "code_language": lang_str,
-                "starter_code": null,
-                "max_points": 4,
-                "rubric": "Valutazione codice",
-                "rubric_criteria": if req.include_rubric_criteria {
-                    serde_json::json!([{"label": "Funzionalità", "max_points": 4, "description": "Codice corretto"}])
-                } else {
-                    serde_json::json!([])
-                },
-                "reference_solution": if req.include_solutions { "Codice funzionante completo" } else { "" }
-            }]),
-        );
+        let code_item = serde_json::json!({
+            "prompt_md": "Traccia esercizio codice in italiano",
+            "code_language": lang_str,
+            "starter_code": null,
+            "rubric": "Valutazione codice specifica della variante",
+            "rubric_criteria": if req.include_rubric_criteria {
+                serde_json::json!([{"label": "Funzionalità", "max_points": 4, "description": "Codice corretto"}])
+            } else {
+                serde_json::json!([])
+            },
+            "reference_solution": if req.include_solutions { "Codice funzionante completo" } else { "" }
+        });
+        if variants_per_q > 1 {
+            gen_skel.insert(
+                "code_questions".into(),
+                serde_json::json!([{
+                    "max_points": 4,
+                    "variants": vec![code_item; variants_per_q]
+                }]),
+            );
+        } else {
+            let mut single = code_item;
+            single["max_points"] = serde_json::json!(4);
+            gen_skel.insert("code_questions".into(), serde_json::json!([single]));
+        }
     }
     let gen_skeleton_str = serde_json::Value::Object(gen_skel).to_string();
 
@@ -2083,6 +2288,107 @@ mod tests {
         assert_eq!(closed.correct_option_indices.len(), 1);
         assert_eq!(closed.options[closed.correct_option_indices[0]], "<table>");
         assert_eq!(closed.options[3], "Tutte le precedenti");
+    }
+
+    #[test]
+    fn test_generate_exam_multi_variant_schema_and_normalization_with_criteria() {
+        let schema = generate_exam_json_schema_with_variants(1, 1, 1, 2, "python", true, true);
+        let props = schema["properties"].as_object().unwrap();
+        assert_eq!(
+            props["open_questions"]["items"]["properties"]["variants"]["minItems"],
+            2
+        );
+        assert_eq!(
+            props["code_questions"]["items"]["properties"]["variants"]["maxItems"],
+            2
+        );
+
+        let raw = r#"{
+          "title": "Verifica Python Varianti",
+          "subject": "Informatica",
+          "duration_minutes": 60,
+          "grading_guidelines": "Scala standard",
+          "closed_questions": [
+            {
+              "max_points": 1,
+              "variants": [
+                {
+                  "prompt_md": "Variante A chiusa",
+                  "options": ["len()", "size()", "count()", "length()"],
+                  "correct_option_indices": [0],
+                  "reference_solution": "len()"
+                },
+                {
+                  "prompt_md": "Variante B chiusa",
+                  "options": ["append()", "push()", "add()", "insertEnd()"],
+                  "correct_option_indices": [0],
+                  "reference_solution": "append()"
+                }
+              ]
+            }
+          ],
+          "open_questions": [
+            {
+              "max_points": 4,
+              "variants": [
+                {
+                  "prompt_md": "Spiega le liste Python",
+                  "rubric": "Rubrica A",
+                  "rubric_criteria": [
+                    {"label": "Mutabilità", "max_points": 2, "description": "Liste mutabili"},
+                    {"label": "Metodi", "max_points": 2, "description": "Esempi metodi"}
+                  ],
+                  "reference_solution": "Soluzione A"
+                },
+                {
+                  "prompt_md": "Spiega le tuple Python",
+                  "rubric": "Rubrica B",
+                  "rubric_criteria": [
+                    {"label": "Immutabilità", "max_points": 1.5, "description": "Tuple immutabili"},
+                    {"label": "Casi d’uso", "max_points": 1.5, "description": "Chiavi dict"}
+                  ],
+                  "reference_solution": "Soluzione B"
+                }
+              ]
+            }
+          ]
+        }"#;
+
+        let (exam, _warnings) = normalize_generated_exam_output(
+            raw,
+            "Informatica",
+            60,
+            60.0,
+            0.25,
+            Some("python"),
+        )
+        .expect("normalize multi-variant exam");
+
+        assert_eq!(exam.questions.len(), 4);
+        assert_eq!(exam.questions[0].variant_label, "A");
+        assert_eq!(exam.questions[1].variant_label, "B");
+        assert!(!exam.questions[0].variant_group_id.is_empty());
+        assert_eq!(
+            exam.questions[0].variant_group_id,
+            exam.questions[1].variant_group_id
+        );
+        assert_eq!(exam.questions[2].variant_label, "A");
+        assert_eq!(exam.questions[3].variant_label, "B");
+        assert_eq!(
+            exam.questions[2].variant_group_id,
+            exam.questions[3].variant_group_id
+        );
+        // Both open variants MUST preserve slot max_points = 4.0 and rescaled criteria summing to 4.0
+        assert!((exam.questions[2].max_points - 4.0).abs() < 1e-6);
+        assert!((exam.questions[3].max_points - 4.0).abs() < 1e-6);
+        let sum_b: f64 = exam.questions[3]
+            .rubric_criteria
+            .iter()
+            .map(|c| c.max_points)
+            .sum();
+        assert!((sum_b - 4.0).abs() < 1e-6);
+        assert_eq!(exam.questions[2].rubric_criteria[0].label, "Mutabilità");
+        assert_eq!(exam.questions[3].rubric_criteria[0].label, "Immutabilità");
     }
 
     #[test]

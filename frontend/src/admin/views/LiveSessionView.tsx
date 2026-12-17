@@ -990,6 +990,14 @@ export function LiveSessionView() {
                       ? "Connessione diretta sulla rete interna della scuola senza passare da internet."
                       : "Solo su questo computer (127.0.0.1), ideale per test rapidi prima dell’aula."}
                 </span>
+                {networkMode === "lan" && (
+                  <div className="lan-security-note" role="note">
+                    <AlertTriangle size={15} aria-hidden="true" />
+                    <span>
+                      La modalità Rete LAN usa HTTP locale senza cifratura TLS. Su Wi-Fi condivisi o non isolati preferisci Tunnel HTTPS per proteggere PIN e sessioni.
+                    </span>
+                  </div>
+                )}
               </div>
 
               {networkMode === "tunnel" && (
@@ -1717,9 +1725,16 @@ export function LiveSessionView() {
                   return (
                     <tr key={sub.id}>
                       <td>
-                        <strong>
-                          {sub.student_last_name} {sub.student_first_name}
-                        </strong>
+                        <div className="stack-xs">
+                          <strong>
+                            {sub.student_last_name} {sub.student_first_name}
+                          </strong>
+                          {sub.variant_summary && (
+                            <span className="chip chip--cool measured">
+                              {sub.variant_summary}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td>
                         <div className="row-gap-xs">

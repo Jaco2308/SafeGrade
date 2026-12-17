@@ -835,6 +835,7 @@ export function SettingsView({
               </div>
 
               {advancedOpen && (
+                <>
                 <div className="form-grid">
                   <div className="field">
                     <label className="field-label" htmlFor="setting-port">
@@ -1011,6 +1012,22 @@ export function SettingsView({
                     />
                   </div>
                 </div>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.backup_to_documents)}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        backup_to_documents: e.target.checked,
+                      })
+                    }
+                  />
+                  <span>
+                    Salva copia JSON aggiuntiva anche in Documenti/SafeGrade (disattivo di default per evitare sync cloud su iCloud/OneDrive; il backup locale cifrato dai permessi OS resta sempre attivo nella cartella dati dell’app)
+                  </span>
+                </label>
+                </>
               )}
             </div>
 

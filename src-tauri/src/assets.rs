@@ -393,6 +393,34 @@ pub fn load_session_assets_map(
     Ok(map)
 }
 
+/// Deletes any `exam_assets` rows for `exam_id` that are no longer referenced by any question
+/// prompt or option (`sg-asset://<uuid>`), preventing orphan buildup toward `MAX_ASSETS_PER_EXAM`.
+pub fn prune_unused_exam_assets(
+    conn: &Connection,
+    exam_id: &str,
+    referenced_ids: &std::collections::HashSet<String>,
+) -> Result<usize, AppError> {
+    let mut stmt = conn.prepare("SELECT id FROM exam_assets WHERE exam_id = ?1")?;
+    let rows = stmt.query_map(params![exam_id], |r| r.get::<_, String>(0))?;
+    let mut to_delete = Vec::new();
+    for row in rows {
+        let id = row?;
+        if !referenced_ids.contains(&id) {
+            to_delete.push(id);
+        }
+    }
+    drop(stmt);
+
+    let mut deleted = 0usize;
+    for id in to_delete {
+        deleted += conn.execute(
+            "DELETE FROM exam_assets WHERE exam_id = ?1 AND id = ?2",
+            params![exam_id, id],
+        )?;
+    }
+    Ok(deleted)
+}
+
 /// Clones all assets belonging to `source_exam_id` into `target_exam_id` with fresh UUIDs,
 /// returning a mapping `old_id -> new_id` for rewriting `sg-asset://` references.
 pub fn clone_exam_assets(
@@ -511,5 +539,16 @@ mod tests {
         }
         // 31st image must be rejected
         assert!(upload_exam_asset(&conn, &exam.id, "overflow.png", &png_b64).is_err());
+
+        // Pruning keeps referenced assets and removes orphans
+        let all = list_exam_assets(&conn, &exam.id).unwrap();
+        let kept_id = all[0].id.clone();
+        let mut refs = std::collections::HashSet::new();
+        refs.insert(kept_id.clone());
+        let deleted = prune_unused_exam_assets(&conn, &exam.id, &refs).unwrap();
+        assert_eq!(deleted, MAX_ASSETS_PER_EXAM - 1);
+        let remaining = list_exam_assets(&conn, &exam.id).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, kept_id);
     }
 }

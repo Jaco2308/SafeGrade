@@ -22,6 +22,7 @@ import type {
   LiveSessionOverview,
   NetworkInterfaceInfo,
   OfflineImportPreview,
+  PinPrintLayout,
   RuntimePackId,
   RuntimePackStatus,
   SaveExamInput,
@@ -72,6 +73,8 @@ export const api = {
     callIpc<StudentRecord[]>("list_students", { classId }),
   createStudent: (classId: string, lastName: string, firstName: string) =>
     callIpc<StudentRecord>("create_student", { classId, lastName, firstName }),
+  updateStudent: (studentId: string, lastName: string, firstName: string) =>
+    callIpc<StudentRecord>("update_student", { studentId, lastName, firstName }),
   importStudents: (params: {
     classId: string;
     rawText?: string;
@@ -83,6 +86,17 @@ export const api = {
     callIpc<StudentRecord[]>("regenerate_class_pins", { classId }),
   deleteStudent: (studentId: string) =>
     callIpc<void>("delete_student", { studentId }),
+  openClassPinsPrintSheet: (params: {
+    classId: string;
+    studentIds?: string[];
+    layoutMode: PinPrintLayout;
+  }) => callIpc<string>("open_class_pins_print_sheet", params),
+  exportClassPinsDocx: (params: {
+    classId: string;
+    studentIds?: string[];
+    layoutMode: PinPrintLayout;
+    targetPath: string;
+  }) => callIpc<void>("export_class_pins_docx", params),
 
   listExams: () => callIpc<ExamSummary[]>("list_exams"),
   getExam: (examId: string) => callIpc<ExamDetail>("get_exam", { examId }),

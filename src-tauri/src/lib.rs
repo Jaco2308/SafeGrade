@@ -12,6 +12,7 @@ pub mod excel;
 pub mod grading;
 pub mod importer;
 pub mod models;
+pub mod pin_export;
 pub mod platform;
 pub mod runtimes;
 pub mod seb;
@@ -53,8 +54,12 @@ pub fn run() {
             let db = Database::open_path(&db_path)
                 .map_err(|e| -> Box<dyn std::error::Error> { Box::new(e) })?;
             let _ = secrets::purge_legacy_seb_quit_slot();
+            if let Ok(cache_dir) = app.path().app_cache_dir() {
+                pin_export::cleanup_stale_print_files(&cache_dir);
+            }
             app.manage(AppState {
                 db,
+                data_dir,
                 rate_limiter: Arc::new(RateLimiter::new()),
                 runtime_dirs,
                 runtime: Arc::new(Mutex::new(None)),
@@ -71,10 +76,13 @@ pub fn run() {
             commands::delete_class,
             commands::list_students,
             commands::create_student,
+            commands::update_student,
             commands::import_students,
             commands::regenerate_student_pin,
             commands::regenerate_class_pins,
             commands::delete_student,
+            commands::open_class_pins_print_sheet,
+            commands::export_class_pins_docx,
             commands::list_exams,
             commands::get_exam,
             commands::save_exam,

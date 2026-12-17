@@ -58,9 +58,15 @@ function detailToSaveInput(detail: ExamDetail): SaveExamInput {
 
 interface ExamsViewProps {
   onOpenSettings?: () => void;
+  onEditorDirtyChange?: (dirty: boolean) => void;
+  registerEditorSaveHandler?: (fn: (() => Promise<boolean>) | null) => void;
 }
 
-export function ExamsView({ onOpenSettings }: ExamsViewProps = {}) {
+export function ExamsView({
+  onOpenSettings,
+  onEditorDirtyChange,
+  registerEditorSaveHandler,
+}: ExamsViewProps = {}) {
   const [exams, setExams] = useState<ExamSummary[]>([]);
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [errorMessage, setErrorMessage] = useState("");
@@ -173,15 +179,19 @@ export function ExamsView({ onOpenSettings }: ExamsViewProps = {}) {
     return (
       <ExamEditor
         initialExam={editingExam}
+        onDirtyChange={onEditorDirtyChange}
+        registerSaveBeforeLeave={registerEditorSaveHandler}
         onSaved={() => {
           void load();
         }}
         onDeleted={(deletedTitle) => {
+          onEditorDirtyChange?.(false);
           setEditingExam(null);
           setStatusNote(`Verifica “${deletedTitle}” eliminata.`);
           void load();
         }}
         onBack={() => {
+          onEditorDirtyChange?.(false);
           setEditingExam(null);
           void load();
         }}

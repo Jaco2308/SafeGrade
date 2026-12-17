@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_opener::OpenerExt;
 use tokio::process::Child;
 use tokio::sync::{oneshot, Mutex, RwLock, Semaphore};
 use tokio::task::JoinHandle;
@@ -31,6 +32,7 @@ use crate::models::{
     RuntimePackStatus, SaveExamInput, SessionRecord, StartSessionInput, StudentRecord,
     SubmissionDetailRecord, SubmissionRecord, UpdateQuestionGradeInput,
 };
+use crate::pin_export::{self, PinPrintLayout};
 use crate::runtimes::{self, RuntimeDirs};
 use crate::seb;
 use crate::secrets::{self, SecretSlot, SecretStatus};
@@ -64,6 +66,7 @@ impl ActiveServerHandle {
 
 pub struct AppState {
     pub db: Database,
+    pub data_dir: PathBuf,
     pub rate_limiter: Arc<RateLimiter>,
     pub runtime_dirs: RuntimeDirs,
     pub runtime: Arc<Mutex<Option<ActiveServerHandle>>>,
@@ -160,6 +163,19 @@ pub async fn create_student(
 }
 
 #[tauri::command]
+pub async fn update_student(
+    state: State<'_, AppState>,
+    student_id: String,
+    last_name: String,
+    first_name: String,
+) -> Result<StudentRecord, AppError> {
+    state
+        .db
+        .call(move |conn| queries::update_student(conn, &student_id, &last_name, &first_name))
+        .await
+}
+
+#[tauri::command]
 pub async fn import_students(
     state: State<'_, AppState>,
     class_id: String,
@@ -221,6 +237,70 @@ pub async fn delete_student(
     state
         .db
         .call(move |conn| queries::delete_student(conn, &student_id))
+        .await
+}
+
+#[tauri::command]
+pub async fn open_class_pins_print_sheet(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    class_id: String,
+    student_ids: Option<Vec<String>>,
+    layout_mode: String,
+) -> Result<String, AppError> {
+    let layout = PinPrintLayout::from_str(&layout_mode)?;
+    let cache_dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| AppError::Internal(format!("Cartella cache non disponibile: {e}")))?;
+    let path = state
+        .db
+        .call(move |conn| {
+            pin_export::write_class_pins_print_html(
+                conn,
+                &cache_dir,
+                &class_id,
+                student_ids.as_deref(),
+                layout,
+            )
+        })
+        .await?;
+    let path_str = path.to_string_lossy().to_string();
+    app.opener()
+        .open_path(path_str.clone(), None::<&str>)
+        .map_err(|e| {
+            AppError::Internal(format!(
+                "Scheda generata, ma impossibile aprire il browser di sistema: {e}"
+            ))
+        })?;
+    Ok(path_str)
+}
+
+#[tauri::command]
+pub async fn export_class_pins_docx(
+    state: State<'_, AppState>,
+    class_id: String,
+    student_ids: Option<Vec<String>>,
+    layout_mode: String,
+    target_path: String,
+) -> Result<(), AppError> {
+    if target_path.trim().is_empty() {
+        return Err(AppError::Validation(
+            "Percorso file .docx non valido.".to_string(),
+        ));
+    }
+    let layout = PinPrintLayout::from_str(&layout_mode)?;
+    state
+        .db
+        .call(move |conn| {
+            pin_export::export_class_pins_docx(
+                conn,
+                &class_id,
+                student_ids.as_deref(),
+                layout,
+                PathBuf::from(target_path).as_path(),
+            )
+        })
         .await
 }
 
@@ -807,6 +887,7 @@ pub async fn start_session(
 
     let server_state = ServerState {
         db: state.db.clone(),
+        data_dir: state.data_dir.clone(),
         rate_limiter: Arc::clone(&state.rate_limiter),
         runtime_dirs: state.runtime_dirs.clone(),
         heavy_runtime_semaphore: Arc::new(Semaphore::new(
@@ -1184,10 +1265,17 @@ pub async fn approve_student_reauth(
     session_id: String,
     submission_id: String,
 ) -> Result<(), AppError> {
-    state
+    let sub_id = submission_id.clone();
+    let student_id_opt = state
         .db
-        .call(move |conn| queries::approve_student_reauth(conn, &submission_id))
+        .call(move |conn| {
+            queries::approve_student_reauth(conn, &sub_id)?;
+            queries::get_submission_student_id(conn, &sub_id)
+        })
         .await?;
+    if let Some(stu_id) = student_id_opt {
+        state.rate_limiter.clear_student_failures(&session_id, &stu_id);
+    }
     let _ = app.emit("session-updated", &session_id);
     Ok(())
 }
@@ -1261,9 +1349,12 @@ pub async fn import_offline_submission(
 ) -> Result<SubmissionRecord, AppError> {
     let content = read_bounded_json_input(file_path, raw_json)?;
     let sid = session_id.clone();
+    let data_dir = state.data_dir.clone();
     let rec = state
         .db
-        .call(move |conn| backup::import_offline_submission(conn, &sid, &content))
+        .call(move |conn| {
+            backup::import_offline_submission_with_backup_dir(conn, &sid, &content, &data_dir)
+        })
         .await?;
     let _ = app.emit("session-updated", &session_id);
     Ok(rec)

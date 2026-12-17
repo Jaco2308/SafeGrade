@@ -80,9 +80,14 @@ export function App() {
   const [theme, setTheme] = useState<AppSettings["theme"]>("system");
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [availableUpdateVersion, setAvailableUpdateVersion] = useState<string | null>(null);
+  const [editorDirty, setEditorDirty] = useState(false);
+  const [pendingTab, setPendingTab] = useState<TabId | null>(null);
+  const [savingBeforeTabSwitch, setSavingBeforeTabSwitch] = useState(false);
 
   const dockRef = useRef<HTMLDivElement | null>(null);
   const drawerRef = useRef<HTMLElement | null>(null);
+  const unsavedDialogRef = useRef<HTMLDialogElement | null>(null);
+  const editorSaveHandlerRef = useRef<(() => Promise<boolean>) | null>(null);
   const tabRefs = useRef<Record<TabId, HTMLButtonElement | null>>({
     classes: null,
     exams: null,
@@ -229,9 +234,76 @@ export function App() {
     }
   }
 
+  useEffect(() => {
+    const dialog = unsavedDialogRef.current;
+    if (!dialog) return;
+    if (pendingTab && !dialog.open) {
+      dialog.showModal();
+    } else if (!pendingTab && dialog.open) {
+      dialog.close();
+    }
+  }, [pendingTab]);
+
+  useEffect(() => {
+    if (!(activeTab === "exams" && editorDirty)) return;
+    function onBeforeUnload(e: BeforeUnloadEvent) {
+      e.preventDefault();
+      e.returnValue = "";
+    }
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [activeTab, editorDirty]);
+
+  const handleRegisterEditorSaveHandler = useCallback(
+    (fn: (() => Promise<boolean>) | null) => {
+      editorSaveHandlerRef.current = fn;
+    },
+    []
+  );
+
   function handleSelectTab(tab: TabId) {
+    if (tab === activeTab) {
+      setMenuOpen(false);
+      return;
+    }
+    if (activeTab === "exams" && editorDirty) {
+      setPendingTab(tab);
+      setMenuOpen(false);
+      return;
+    }
     setActiveTab(tab);
     setMenuOpen(false);
+  }
+
+  function handleDiscardAndSwitchTab() {
+    const next = pendingTab;
+    setEditorDirty(false);
+    editorSaveHandlerRef.current = null;
+    setPendingTab(null);
+    if (next) {
+      setActiveTab(next);
+    }
+  }
+
+  async function handleSaveAndSwitchTab() {
+    const next = pendingTab;
+    const saveFn = editorSaveHandlerRef.current;
+    if (!saveFn) {
+      handleDiscardAndSwitchTab();
+      return;
+    }
+    setSavingBeforeTabSwitch(true);
+    try {
+      const ok = await saveFn();
+      setPendingTab(null);
+      if (ok && next) {
+        setEditorDirty(false);
+        editorSaveHandlerRef.current = null;
+        setActiveTab(next);
+      }
+    } finally {
+      setSavingBeforeTabSwitch(false);
+    }
   }
 
   function handleTopbarMouseDown(e: ReactMouseEvent<HTMLElement>) {
@@ -397,7 +469,11 @@ export function App() {
         <div key={activeTab} className="view-stage">
           {activeTab === "classes" && <ClassesView />}
           {activeTab === "exams" && (
-            <ExamsView onOpenSettings={() => handleSelectTab("settings")} />
+            <ExamsView
+              onOpenSettings={() => handleSelectTab("settings")}
+              onEditorDirtyChange={setEditorDirty}
+              registerEditorSaveHandler={handleRegisterEditorSaveHandler}
+            />
           )}
           {activeTab === "live" && <LiveSessionView />}
           {activeTab === "grading" && (
@@ -423,6 +499,47 @@ export function App() {
         onClose={() => setOnboardingOpen(false)}
         onOpenSettings={() => handleSelectTab("settings")}
       />
+
+      <dialog
+        ref={unsavedDialogRef}
+        className="modal-dialog"
+        aria-labelledby="unsaved-tab-title"
+        onCancel={(e) => {
+          e.preventDefault();
+          if (!savingBeforeTabSwitch) setPendingTab(null);
+        }}
+      >
+        <h2 id="unsaved-tab-title">Modifiche non salvate</h2>
+        <p>
+          Ci sono modifiche non ancora salvate nella verifica aperta. Vuoi salvarle prima di cambiare sezione?
+        </p>
+        <div className="modal-actions">
+          <button
+            type="button"
+            className="btn btn--quiet"
+            disabled={savingBeforeTabSwitch}
+            onClick={() => setPendingTab(null)}
+          >
+            Annulla
+          </button>
+          <button
+            type="button"
+            className="btn btn--danger"
+            disabled={savingBeforeTabSwitch}
+            onClick={handleDiscardAndSwitchTab}
+          >
+            Scarta modifiche
+          </button>
+          <button
+            type="button"
+            className={`btn btn--primary ${savingBeforeTabSwitch ? "is-loading" : ""}`}
+            disabled={savingBeforeTabSwitch}
+            onClick={() => void handleSaveAndSwitchTab()}
+          >
+            Salva e prosegui
+          </button>
+        </div>
+      </dialog>
     </div>
   );
 }

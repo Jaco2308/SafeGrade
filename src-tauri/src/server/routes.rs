@@ -156,12 +156,17 @@ fn extract_client_ip(
     headers: &HeaderMap,
     connect_info: Option<SocketAddr>,
     mode: &NetworkMode,
+    tunnel_provider: &str,
 ) -> String {
     if *mode == NetworkMode::Tunnel {
-        if let Some(val) = headers.get("cf-connecting-ip").and_then(|v| v.to_str().ok()) {
-            let trimmed = val.trim();
-            if !trimmed.is_empty() {
-                return trimmed.to_string();
+        // Trust `CF-Connecting-IP` strictly when Cloudflare is the active tunnel provider;
+        // on Tunnelmole or localhost.run a malicious client could forge this header (`S1`).
+        if tunnel_provider.trim().eq_ignore_ascii_case("cloudflare") {
+            if let Some(val) = headers.get("cf-connecting-ip").and_then(|v| v.to_str().ok()) {
+                let trimmed = val.trim();
+                if !trimmed.is_empty() {
+                    return trimmed.to_string();
+                }
             }
         }
         // Backup tunnel providers (Tunnelmole, localhost.run) forward over local loopback and
@@ -404,8 +409,14 @@ pub async fn serve_join_page(
         Err(resp) => return resp,
     };
 
-    let ip = extract_client_ip(&headers, connect_info, &session.record.network_mode);
-    if !state.rate_limiter.check_ip_request(&ip) {
+    let ip = extract_client_ip(
+        &headers,
+        connect_info,
+        &session.record.network_mode,
+        &session.record.tunnel_provider,
+    );
+    let is_tunnel_nat = session.record.network_mode == NetworkMode::Tunnel;
+    if !state.rate_limiter.check_ip_request_for_mode(&ip, is_tunnel_nat) {
         return api_error(
             StatusCode::TOO_MANY_REQUESTS,
             "RATE_LIMIT",
@@ -490,8 +501,14 @@ pub async fn serve_start_seb(
         Err(resp) => return resp,
     };
 
-    let ip = extract_client_ip(&headers, connect_info, &session.record.network_mode);
-    if !state.rate_limiter.check_ip_request(&ip) {
+    let ip = extract_client_ip(
+        &headers,
+        connect_info,
+        &session.record.network_mode,
+        &session.record.tunnel_provider,
+    );
+    let is_tunnel_nat = session.record.network_mode == NetworkMode::Tunnel;
+    if !state.rate_limiter.check_ip_request_for_mode(&ip, is_tunnel_nat) {
         return api_error(
             StatusCode::TOO_MANY_REQUESTS,
             "RATE_LIMIT",
@@ -686,8 +703,14 @@ pub async fn serve_session_asset(
         );
     }
 
-    let ip = extract_client_ip(&headers, connect_info, &session.record.network_mode);
-    if !state.rate_limiter.check_ip_request(&ip) {
+    let ip = extract_client_ip(
+        &headers,
+        connect_info,
+        &session.record.network_mode,
+        &session.record.tunnel_provider,
+    );
+    let is_tunnel_nat = session.record.network_mode == NetworkMode::Tunnel;
+    if !state.rate_limiter.check_ip_request_for_mode(&ip, is_tunnel_nat) {
         return api_error(
             StatusCode::TOO_MANY_REQUESTS,
             "RATE_LIMIT",
@@ -790,8 +813,14 @@ pub async fn serve_runtime_asset(
         );
     }
 
-    let ip = extract_client_ip(&headers, connect_info, &session.record.network_mode);
-    if !state.rate_limiter.check_ip_request(&ip) {
+    let ip = extract_client_ip(
+        &headers,
+        connect_info,
+        &session.record.network_mode,
+        &session.record.tunnel_provider,
+    );
+    let is_tunnel_nat = session.record.network_mode == NetworkMode::Tunnel;
+    if !state.rate_limiter.check_ip_request_for_mode(&ip, is_tunnel_nat) {
         return api_error(
             StatusCode::TOO_MANY_REQUESTS,
             "RATE_LIMIT",
@@ -934,8 +963,14 @@ pub async fn info(
         );
     }
 
-    let ip = extract_client_ip(&headers, connect_info, &session.record.network_mode);
-    if !state.rate_limiter.check_ip_request(&ip) {
+    let ip = extract_client_ip(
+        &headers,
+        connect_info,
+        &session.record.network_mode,
+        &session.record.tunnel_provider,
+    );
+    let is_tunnel_nat = session.record.network_mode == NetworkMode::Tunnel;
+    if !state.rate_limiter.check_ip_request_for_mode(&ip, is_tunnel_nat) {
         return api_error(
             StatusCode::TOO_MANY_REQUESTS,
             "RATE_LIMIT",
@@ -980,8 +1015,16 @@ pub async fn auth(
         );
     }
 
-    let ip = extract_client_ip(&headers, connect_info, &session.record.network_mode);
-    if !state.rate_limiter.check_ip_request(&ip) || state.rate_limiter.is_ip_auth_locked(&ip) {
+    let ip = extract_client_ip(
+        &headers,
+        connect_info,
+        &session.record.network_mode,
+        &session.record.tunnel_provider,
+    );
+    let is_tunnel_nat = session.record.network_mode == NetworkMode::Tunnel;
+    if !state.rate_limiter.check_ip_request_for_mode(&ip, is_tunnel_nat)
+        || state.rate_limiter.is_ip_auth_locked_for_mode(&ip, is_tunnel_nat)
+    {
         return api_error(
             StatusCode::TOO_MANY_REQUESTS,
             "RATE_LIMIT",
@@ -990,14 +1033,16 @@ pub async fn auth(
     }
 
     let student_id = body.student_id.trim().to_string();
-    if state
+    if let Some(remaining_secs) = state
         .rate_limiter
-        .is_student_pin_locked(&session.record.id, &student_id)
+        .pin_lockout_remaining_secs(&session.record.id, &student_id)
     {
         return api_error(
             StatusCode::TOO_MANY_REQUESTS,
             "PIN_LOCKOUT",
-            "PIN bloccato temporaneamente per troppi errori. Attendi 60 secondi o chiedi al docente.",
+            format!(
+                "PIN bloccato temporaneamente per troppi errori. Attendi {remaining_secs} secondi o chiedi al docente."
+            ),
         );
     }
 
@@ -1106,8 +1151,14 @@ pub async fn resume(
         );
     }
 
-    let ip = extract_client_ip(&headers, connect_info, &session.record.network_mode);
-    if !state.rate_limiter.check_ip_request(&ip) {
+    let ip = extract_client_ip(
+        &headers,
+        connect_info,
+        &session.record.network_mode,
+        &session.record.tunnel_provider,
+    );
+    let is_tunnel_nat = session.record.network_mode == NetworkMode::Tunnel;
+    if !state.rate_limiter.check_ip_request_for_mode(&ip, is_tunnel_nat) {
         return api_error(
             StatusCode::TOO_MANY_REQUESTS,
             "RATE_LIMIT",
@@ -1202,8 +1253,14 @@ pub async fn heartbeat(
         );
     }
 
-    let ip = extract_client_ip(&headers, connect_info, &session.record.network_mode);
-    if !state.rate_limiter.check_ip_request(&ip) {
+    let ip = extract_client_ip(
+        &headers,
+        connect_info,
+        &session.record.network_mode,
+        &session.record.tunnel_provider,
+    );
+    let is_tunnel_nat = session.record.network_mode == NetworkMode::Tunnel;
+    if !state.rate_limiter.check_ip_request_for_mode(&ip, is_tunnel_nat) {
         return api_error(
             StatusCode::TOO_MANY_REQUESTS,
             "RATE_LIMIT",
@@ -1301,8 +1358,14 @@ pub async fn lock_theory(
         );
     }
 
-    let ip = extract_client_ip(&headers, connect_info, &session.record.network_mode);
-    if !state.rate_limiter.check_ip_request(&ip) {
+    let ip = extract_client_ip(
+        &headers,
+        connect_info,
+        &session.record.network_mode,
+        &session.record.tunnel_provider,
+    );
+    let is_tunnel_nat = session.record.network_mode == NetworkMode::Tunnel;
+    if !state.rate_limiter.check_ip_request_for_mode(&ip, is_tunnel_nat) {
         return api_error(
             StatusCode::TOO_MANY_REQUESTS,
             "RATE_LIMIT",
@@ -1389,8 +1452,14 @@ pub async fn autosave(
         );
     }
 
-    let ip = extract_client_ip(&headers, connect_info, &session.record.network_mode);
-    if !state.rate_limiter.check_ip_request(&ip) {
+    let ip = extract_client_ip(
+        &headers,
+        connect_info,
+        &session.record.network_mode,
+        &session.record.tunnel_provider,
+    );
+    let is_tunnel_nat = session.record.network_mode == NetworkMode::Tunnel;
+    if !state.rate_limiter.check_ip_request_for_mode(&ip, is_tunnel_nat) {
         return api_error(
             StatusCode::TOO_MANY_REQUESTS,
             "RATE_LIMIT",
@@ -1484,8 +1553,14 @@ pub async fn submit(
         );
     }
 
-    let ip = extract_client_ip(&headers, connect_info, &session.record.network_mode);
-    if !state.rate_limiter.check_ip_request(&ip) {
+    let ip = extract_client_ip(
+        &headers,
+        connect_info,
+        &session.record.network_mode,
+        &session.record.tunnel_provider,
+    );
+    let is_tunnel_nat = session.record.network_mode == NetworkMode::Tunnel;
+    if !state.rate_limiter.check_ip_request_for_mode(&ip, is_tunnel_nat) {
         return api_error(
             StatusCode::TOO_MANY_REQUESTS,
             "RATE_LIMIT",
@@ -1518,7 +1593,15 @@ pub async fn submit(
         SubmitOutcome::Submitted(res) => {
             clear_last_seen(&state, &res.receipt_id).await;
             if res.newly_submitted {
-                backup::write_best_effort_submission_json(
+                let also_docs = state
+                    .db
+                    .call(|conn| queries::get_settings(conn))
+                    .await
+                    .map(|s| s.backup_to_documents)
+                    .unwrap_or(false);
+                backup::write_best_effort_submission_json_with_config(
+                    Some(&state.data_dir),
+                    also_docs,
                     &res.session_id,
                     &res.receipt_id,
                     &res.student_last_name,
@@ -1566,7 +1649,7 @@ mod tests {
     fn test_extract_client_ip_uses_cf_or_rightmost_xff_in_tunnel_mode() {
         let local_peer = Some(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 55555));
 
-        // 1) CF-Connecting-IP wins over X-Forwarded-For in Tunnel mode.
+        // 1) CF-Connecting-IP wins over X-Forwarded-For ONLY when provider is Cloudflare.
         let mut h_cf = HeaderMap::new();
         h_cf.insert("cf-connecting-ip", HeaderValue::from_static("203.0.113.10"));
         h_cf.insert(
@@ -1574,8 +1657,17 @@ mod tests {
             HeaderValue::from_static("198.51.100.1, 198.51.100.2"),
         );
         assert_eq!(
-            extract_client_ip(&h_cf, local_peer, &NetworkMode::Tunnel),
+            extract_client_ip(&h_cf, local_peer, &NetworkMode::Tunnel, "cloudflare"),
             "203.0.113.10"
+        );
+        // Spoofed CF-Connecting-IP on Tunnelmole or localhost.run MUST be ignored (`S1`).
+        assert_eq!(
+            extract_client_ip(&h_cf, local_peer, &NetworkMode::Tunnel, "tunnelmole"),
+            "198.51.100.2"
+        );
+        assert_eq!(
+            extract_client_ip(&h_cf, local_peer, &NetworkMode::Tunnel, "localhost_run"),
+            "198.51.100.2"
         );
 
         // 2) Without CF header (Tunnelmole / localhost.run), take rightmost non-loopback XFF
@@ -1586,18 +1678,18 @@ mod tests {
             HeaderValue::from_static("1.2.3.4, 198.51.100.42, 127.0.0.1"),
         );
         assert_eq!(
-            extract_client_ip(&h_xff, local_peer, &NetworkMode::Tunnel),
+            extract_client_ip(&h_xff, local_peer, &NetworkMode::Tunnel, "tunnelmole"),
             "198.51.100.42"
         );
 
         // 3) In LAN / Localhost mode, ignore spoofed proxy headers completely.
         let lan_peer = Some(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 50)), 44444));
         assert_eq!(
-            extract_client_ip(&h_cf, lan_peer, &NetworkMode::Lan),
+            extract_client_ip(&h_cf, lan_peer, &NetworkMode::Lan, ""),
             "192.168.1.50"
         );
         assert_eq!(
-            extract_client_ip(&h_xff, lan_peer, &NetworkMode::Localhost),
+            extract_client_ip(&h_xff, lan_peer, &NetworkMode::Localhost, ""),
             "192.168.1.50"
         );
     }

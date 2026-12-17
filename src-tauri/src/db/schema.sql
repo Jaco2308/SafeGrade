@@ -191,4 +191,5 @@ INSERT OR IGNORE INTO settings (key, value) VALUES
     ('server_port', '3847'),
     ('theme', 'system'),
     ('onboarding_completed', '0'),
+    ('backup_to_documents', '0'),
     ('ai_import_profile_json', '{}');

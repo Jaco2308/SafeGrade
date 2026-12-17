@@ -10,6 +10,7 @@ import {
 import { NumericStepper } from "../../shared/NumericStepper";
 import {
   CODE_LANGUAGE_LABELS,
+  pathBasename,
   type AiAuthorProgressEvent,
   type AiProviderStatusItem,
   type CodeLanguage,
@@ -41,6 +42,7 @@ export function GenerateExamModal({
   const [closedCount, setClosedCount] = useState(3);
   const [openCount, setOpenCount] = useState(2);
   const [codeCount, setCodeCount] = useState(1);
+  const [variantsPerQuestion, setVariantsPerQuestion] = useState(1);
   const [codeLanguage, setCodeLanguage] = useState<CodeLanguage>("python");
   const [difficulty, setDifficulty] = useState<
     "base" | "intermedio" | "avanzato"
@@ -138,6 +140,7 @@ export function GenerateExamModal({
         closed_count: closedCount,
         open_count: openCount,
         code_count: codeCount,
+        variants_per_question: variantsPerQuestion,
         code_language: codeCount > 0 ? codeLanguage : null,
         difficulty,
         include_solutions: includeSolutions,
@@ -166,13 +169,20 @@ export function GenerateExamModal({
   ) {
     setPreview((prev) => {
       if (!prev) return null;
+      const target = prev.exam.questions[idx];
+      const gid = (target?.variant_group_id ?? "").trim();
+      const syncPoints = gid.length > 0 && patch.max_points !== undefined;
       return {
         ...prev,
         exam: {
           ...prev.exam,
-          questions: prev.exam.questions.map((q, i) =>
-            i === idx ? { ...q, ...patch } : q
-          ),
+          questions: prev.exam.questions.map((q, i) => {
+            if (i === idx) return { ...q, ...patch };
+            if (syncPoints && (q.variant_group_id ?? "").trim() === gid) {
+              return { ...q, max_points: patch.max_points! };
+            }
+            return q;
+          }),
         },
       };
     });
@@ -181,11 +191,34 @@ export function GenerateExamModal({
   function removePreviewQuestion(idx: number) {
     setPreview((prev) => {
       if (!prev) return null;
+      const target = prev.exam.questions[idx];
+      const gid = (target?.variant_group_id ?? "").trim();
+      const remaining = prev.exam.questions.filter((_, i) => i !== idx);
+      if (gid) {
+        const siblings = remaining.reduce<number[]>((acc, q, i) => {
+          if ((q.variant_group_id ?? "").trim() === gid) acc.push(i);
+          return acc;
+        }, []);
+        if (siblings.length === 1) {
+          remaining[siblings[0]] = {
+            ...remaining[siblings[0]],
+            variant_group_id: "",
+            variant_label: "",
+          };
+        } else {
+          siblings.forEach((si, order) => {
+            remaining[si] = {
+              ...remaining[si],
+              variant_label: String.fromCharCode(65 + (order % 26)),
+            };
+          });
+        }
+      }
       return {
         ...prev,
         exam: {
           ...prev.exam,
-          questions: prev.exam.questions.filter((_, i) => i !== idx),
+          questions: remaining,
         },
       };
     });
@@ -267,7 +300,7 @@ export function GenerateExamModal({
           {sourceFiles.length > 0 && (
             <div className="panel-inset stack-sm">
               {sourceFiles.map((file) => {
-                const name = file.split("/").pop() || file;
+                const name = pathBasename(file);
                 return (
                   <div key={file} className="row-between">
                     <span className="field-helper">{name}</span>
@@ -357,7 +390,7 @@ export function GenerateExamModal({
             <label className="field-label" htmlFor="gen-duration">
               Durata e livello
             </label>
-            <div className="row-gap-xs">
+            <div className="input-action-row">
               <NumericStepper
                 id="gen-duration"
                 integer
@@ -371,7 +404,7 @@ export function GenerateExamModal({
               />
               <select
                 aria-label="Difficoltà verifica"
-                className="select field--grow"
+                className="select"
                 value={difficulty}
                 onChange={(e) =>
                   setDifficulty(
@@ -412,9 +445,14 @@ export function GenerateExamModal({
 
         <div className="field">
           <span className="field-label">
-            Composizione domande ({closedCount + openCount + codeCount} totali)
+            Composizione domande (
+            {closedCount + openCount + codeCount} domande
+            {variantsPerQuestion > 1
+              ? ` × ${variantsPerQuestion} varianti = ${(closedCount + openCount + codeCount) * variantsPerQuestion} tracce`
+              : " totali"}
+            )
           </span>
-          <div className="stepper-trio">
+          <div className="stepper-quad">
             <div className="field">
               <label className="field-helper" htmlFor="gen-closed-count">
                 Chiuse
@@ -460,7 +498,28 @@ export function GenerateExamModal({
                 onChange={setCodeCount}
               />
             </div>
+            <div className="field">
+              <label className="field-helper" htmlFor="gen-variants-count">
+                Varianti / domanda
+              </label>
+              <NumericStepper
+                id="gen-variants-count"
+                integer
+                value={variantsPerQuestion}
+                min={1}
+                max={5}
+                step={1}
+                ariaLabel="Varianti equivalenti per ogni domanda"
+                onChange={setVariantsPerQuestion}
+              />
+            </div>
           </div>
+          {variantsPerQuestion > 1 && (
+            <span className="field-helper">
+              Ogni domanda verrà generata in {variantsPerQuestion} versioni equivalenti (A–
+              {String.fromCharCode(64 + variantsPerQuestion)}) con criteri parziali e soluzioni dedicati per ciascuna variante.
+            </span>
+          )}
         </div>
 
         <div className="checkbox-group">
@@ -526,6 +585,27 @@ export function GenerateExamModal({
         )}
 
         {preview && (() => {
+          const slotNumbers: number[] = [];
+          const groupToSlotNum = new Map<string, number>();
+          let nextSlot = 1;
+          for (const q of preview.exam.questions) {
+            const gid = (q.variant_group_id ?? "").trim();
+            if (gid) {
+              const existing = groupToSlotNum.get(gid);
+              if (existing !== undefined) {
+                slotNumbers.push(existing);
+              } else {
+                groupToSlotNum.set(gid, nextSlot);
+                slotNumbers.push(nextSlot);
+                nextSlot += 1;
+              }
+            } else {
+              slotNumbers.push(nextSlot);
+              nextSlot += 1;
+            }
+          }
+          const totalSlots = nextSlot - 1;
+          const hasMultiVariants = preview.exam.questions.length > totalSlots;
           const nClosed = preview.exam.questions.filter(
             (q) => q.q_type === "closed"
           ).length;
@@ -540,8 +620,9 @@ export function GenerateExamModal({
             <div className="row-between">
               <h3>{preview.exam.title}</h3>
               <span className="measured">
-                {preview.exam.questions.length} domande · {nClosed} chiuse,{" "}
-                {nOpen} aperte, {nCode} codice
+                {hasMultiVariants
+                  ? `${totalSlots} domande · ${preview.exam.questions.length} varianti (${nClosed} chiuse, ${nOpen} aperte, ${nCode} codice)`
+                  : `${preview.exam.questions.length} domande · ${nClosed} chiuse, ${nOpen} aperte, ${nCode} codice`}
               </span>
             </div>
 
@@ -559,7 +640,7 @@ export function GenerateExamModal({
                   <tr>
                     <th scope="col">#</th>
                     <th scope="col">Tipo</th>
-                    <th scope="col">Traccia</th>
+                    <th scope="col">Traccia e criteri</th>
                     <th scope="col" className="num">
                       Punti
                     </th>
@@ -569,12 +650,16 @@ export function GenerateExamModal({
                   </tr>
                 </thead>
                 <tbody>
-                  {preview.exam.questions.map((q, idx) => (
+                  {preview.exam.questions.map((q, idx) => {
+                    const slotNum = slotNumbers[idx];
+                    const vLabel = (q.variant_label ?? "").trim();
+                    const rowBadge = vLabel ? `D${slotNum} ${vLabel}` : `D${slotNum}`;
+                    return (
                     <tr key={idx}>
-                      <td className="measured">{idx + 1}</td>
+                      <td className="measured">{rowBadge}</td>
                       <td>
                         <select
-                          aria-label={`Tipo domanda ${idx + 1}`}
+                          aria-label={`Tipo domanda ${rowBadge}`}
                           className="select select--compact"
                           value={q.q_type}
                           onChange={(e) =>
@@ -588,7 +673,17 @@ export function GenerateExamModal({
                           <option value="code">Codice</option>
                         </select>
                       </td>
-                      <td>{q.prompt_md.slice(0, 90)}</td>
+                      <td>
+                        <div className="stack-xs">
+                          <span>{q.prompt_md.slice(0, 90)}</span>
+                          {q.q_type !== "closed" && q.rubric_criteria.length > 0 && (
+                            <span className="field-helper measured">
+                              {q.rubric_criteria.length}{" "}
+                              {q.rubric_criteria.length === 1 ? "criterio" : "criteri"} di griglia
+                            </span>
+                          )}
+                        </div>
+                      </td>
                       <td className="num">
                         <NumericStepper
                           compact
@@ -596,7 +691,7 @@ export function GenerateExamModal({
                           min={0.25}
                           max={100}
                           step={0.25}
-                          ariaLabel={`Punti domanda ${idx + 1}`}
+                          ariaLabel={`Punti domanda ${rowBadge}`}
                           onChange={(next) =>
                             updatePreviewQuestion(idx, { max_points: next })
                           }
@@ -606,14 +701,15 @@ export function GenerateExamModal({
                         <button
                           type="button"
                           className="btn btn--quiet icon-btn"
-                          aria-label={`Rimuovi domanda ${idx + 1}`}
+                          aria-label={`Rimuovi domanda ${rowBadge}`}
                           onClick={() => removePreviewQuestion(idx)}
                         >
                           <Trash2 size={14} aria-hidden="true" />
                         </button>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

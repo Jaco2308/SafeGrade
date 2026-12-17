@@ -378,6 +378,15 @@ export interface AppSettings {
   server_port: string;
   theme: "system" | "dark" | "light";
   onboarding_completed: string;
+  backup_to_documents?: boolean;
+}
+
+export type PinPrintLayout = "roster" | "cards" | "cards_page";
+
+/** Cross-platform filename extraction handling both POSIX `/` and Windows `\` separators. */
+export function pathBasename(rawPath: string): string {
+  const parts = rawPath.split(/[/\\]/).filter(Boolean);
+  return parts[parts.length - 1] || rawPath;
 }
 
 export function createDefaultGradingGrid(): ExamGradingGrid {
@@ -470,6 +479,7 @@ export interface LiveStudentRow {
   max_points: number;
   final_grade_tenths: number | null;
   grading_status: GradingStatus;
+  variant_summary?: string | null;
 }
 
 export interface LiveSessionOverview {
@@ -595,6 +605,7 @@ export interface GenerateExamRequest {
   closed_count: number;
   open_count: number;
   code_count: number;
+  variants_per_question?: number;
   code_language?: CodeLanguage | null;
   difficulty: "base" | "intermedio" | "avanzato";
   include_solutions: boolean;

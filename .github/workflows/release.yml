@@ -214,6 +214,7 @@ jobs:
             echo "Aggiorno cloudflared nel bundle con binario Universal..."
             cp "src-tauri/binaries/cloudflared-universal-apple-darwin" "${APP_PATH}/Contents/MacOS/cloudflared"
             chmod 755 "${APP_PATH}/Contents/MacOS/cloudflared"
+            codesign --force --deep --sign - "${APP_PATH}"
             if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
               tar -czf "${APP_DIR}/SafeGrade.app.tar.gz" -C "${APP_DIR}" "SafeGrade.app"
               npx tauri signer sign "${APP_DIR}/SafeGrade.app.tar.gz"

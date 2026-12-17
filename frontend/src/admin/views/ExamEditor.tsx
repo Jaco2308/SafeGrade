@@ -14,7 +14,6 @@ import {
   Eye,
   FileText,
   ImagePlus,
-  Layers,
   List,
   Plus,
   Save,
@@ -46,6 +45,8 @@ interface ExamEditorProps {
   onSaved: (saved: ExamDetail) => void;
   onDeleted: (deletedTitle: string) => void;
   onBack: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  registerSaveBeforeLeave?: (fn: (() => Promise<boolean>) | null) => void;
 }
 
 type EditorTab = "questions" | "grid";
@@ -411,17 +412,6 @@ function QuestionAccordionCard({
         </div>
 
         <div className="row-gap-xs">
-          {!hasVariants && (
-            <button
-              type="button"
-              className="btn btn--quiet btn--compact"
-              title="Crea variante equivalente per questa domanda"
-              onClick={onAddVariant}
-            >
-              <Layers size={14} aria-hidden="true" />
-              + Variante
-            </button>
-          )}
           <NumericStepper
             value={question.max_points}
             min={0.25}
@@ -472,51 +462,55 @@ function QuestionAccordionCard({
         </div>
       </div>
 
-      {hasVariants && (
-        <div className="variant-tabs-bar">
-          <div className="row-gap-xs">
-            <div
-              className="tab-strip"
-              role="tablist"
-              aria-label={`Varianti domanda ${index + 1}`}
-            >
-              {slot.items.map((item, vIdx) => {
-                const label =
-                  item.question.variant_label?.trim() ||
-                  variantLetterForIndex(vIdx);
-                return (
-                  <button
-                    key={item.flatIndex}
-                    type="button"
-                    role="tab"
-                    className="tab-btn"
-                    aria-selected={safeOffset === vIdx}
-                    onClick={() => onSelectVariant(vIdx)}
-                  >
-                    Variante {label}
-                  </button>
-                );
-              })}
-            </div>
-            <button
-              type="button"
-              className="btn btn--compact"
-              onClick={onAddVariant}
-            >
-              <Plus size={14} aria-hidden="true" />
-              Aggiungi variante
-            </button>
-          </div>
+      <div className="variant-tabs-bar">
+        <div
+          className="variant-tabs-strip"
+          role="tablist"
+          aria-label={`Varianti domanda ${index + 1}`}
+        >
+          {slot.items.map((item, vIdx) => {
+            const label =
+              item.question.variant_label?.trim() ||
+              variantLetterForIndex(vIdx);
+            return (
+              <button
+                key={item.flatIndex}
+                type="button"
+                role="tab"
+                className="tab-btn"
+                aria-selected={safeOffset === vIdx}
+                onClick={() => onSelectVariant(vIdx)}
+              >
+                Variante {label}
+              </button>
+            );
+          })}
+        </div>
+        <div className="variant-tabs-actions">
+          <button
+            type="button"
+            className="btn btn--compact"
+            onClick={onAddVariant}
+          >
+            <Plus size={14} aria-hidden="true" />
+            Aggiungi variante
+          </button>
           <button
             type="button"
             className="btn btn--quiet btn--compact"
+            disabled={!hasVariants}
+            title={
+              hasVariants
+                ? "Elimina la variante selezionata"
+                : "Serve almeno una variante; per eliminare la domanda usa il cestino in alto"
+            }
             onClick={onRemoveActiveVariant}
           >
             <Trash2 size={14} aria-hidden="true" />
             Rimuovi variante
           </button>
         </div>
-      )}
+      </div>
 
       <div className="q-card-body">
         <div className="stack-sm">
@@ -1304,8 +1298,13 @@ export function ExamEditor({
   onSaved,
   onDeleted,
   onBack,
+  onDirtyChange,
+  registerSaveBeforeLeave,
 }: ExamEditorProps) {
   const [draft, setDraft] = useState<SaveExamInput>(initialExam);
+  const [savedSnapshot, setSavedSnapshot] = useState<string>(() =>
+    JSON.stringify(initialExam)
+  );
   const [activeTab, setActiveTab] = useState<EditorTab>("questions");
   const [expandedIndices, setExpandedIndices] = useState<number[]>(() =>
     initialExam.questions.length > 0 ? [0] : []
@@ -1323,12 +1322,43 @@ export function ExamEditor({
 
   const [saving, setSaving] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [statusMsg, setStatusMsg] = useState("");
 
   const deleteDialogRef = useRef<HTMLDialogElement | null>(null);
+  const leaveDialogRef = useRef<HTMLDialogElement | null>(null);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
+  const saveRef = useRef<() => Promise<boolean>>(async () => false);
+
+  const isDirty = useMemo(
+    () => JSON.stringify(draft) !== savedSnapshot,
+    [draft, savedSnapshot]
+  );
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
+
+  useEffect(() => {
+    if (!registerSaveBeforeLeave) return;
+    registerSaveBeforeLeave(() => saveRef.current());
+    return () => registerSaveBeforeLeave(null);
+  }, [registerSaveBeforeLeave]);
+
+  useEffect(() => {
+    const dlg = leaveDialogRef.current;
+    if (!dlg) return;
+    if (confirmLeaveOpen && !dlg.open) dlg.showModal();
+    else if (!confirmLeaveOpen && dlg.open) dlg.close();
+  }, [confirmLeaveOpen]);
 
   const slots = useMemo(
     () => groupQuestionsIntoSlots(draft.questions),
@@ -1682,6 +1712,7 @@ export function ExamEditor({
     setUploadingImage(true);
     try {
       let examId = draft.id;
+      let autoSavedTitle: string | null = null;
       if (!examId) {
         const normalized: SaveExamInput = {
           ...draft,
@@ -1694,6 +1725,7 @@ export function ExamEditor({
         };
         const saved = await api.saveExam(normalized);
         examId = saved.id;
+        autoSavedTitle = saved.title;
         setDraft((prev) => ({
           ...prev,
           id: saved.id,
@@ -1719,7 +1751,11 @@ export function ExamEditor({
       setExamAssets((prev) => [...prev, meta]);
       setAssetUrls((prev) => ({ ...prev, [meta.id]: dataUrl }));
       const altClean = meta.filename.replace(/[\[\]()]/g, "").trim() || "immagine";
-      setStatusMsg(`Immagine “${meta.filename}” allegata alla verifica.`);
+      setStatusMsg(
+        autoSavedTitle
+          ? `Bozza “${autoSavedTitle}” creata per allegare “${meta.filename}”. Ricorda di salvare al termine.`
+          : `Immagine “${meta.filename}” allegata alla verifica.`
+      );
       return {
         asset: meta,
         snippet: `\n![${altClean}](sg-asset://${meta.id})\n`,
@@ -1753,7 +1789,7 @@ export function ExamEditor({
     });
   }
 
-  async function handleSave() {
+  async function handleSave(): Promise<boolean> {
     setSaving(true);
     setErrorMsg("");
     setStatusMsg("");
@@ -1767,7 +1803,7 @@ export function ExamEditor({
         },
       };
       const saved = await api.saveExam(normalized);
-      setDraft({
+      const nextDraft: SaveExamInput = {
         id: saved.id,
         title: saved.title,
         subject: saved.subject,
@@ -1780,13 +1816,27 @@ export function ExamEditor({
         render_prompt_code_as_image: saved.render_prompt_code_as_image ?? false,
         grading_grid: saved.grading_grid,
         questions: saved.questions,
-      });
+      };
+      setDraft(nextDraft);
+      setSavedSnapshot(JSON.stringify(nextDraft));
       setStatusMsg("Verifica salvata nel database.");
       onSaved(saved);
+      return true;
     } catch (err) {
       setErrorMsg(getErrorMessage(err, "Salvataggio verifica non riuscito."));
+      return false;
     } finally {
       setSaving(false);
+    }
+  }
+
+  saveRef.current = handleSave;
+
+  function handleRequestBack() {
+    if (isDirty) {
+      setConfirmLeaveOpen(true);
+    } else {
+      onBack();
     }
   }
 
@@ -1859,10 +1909,14 @@ export function ExamEditor({
 
   return (
     <section aria-labelledby="editor-heading" className="exam-doc-shell">
-      <div className="view-header">
+      <div className="editor-header-stack">
         <div className="view-heading-group">
           <div className="row-gap-xs">
-            <button type="button" className="btn btn--quiet" onClick={onBack}>
+            <button
+              type="button"
+              className="btn btn--quiet"
+              onClick={handleRequestBack}
+            >
               <ArrowLeft size={16} aria-hidden="true" />
               Verifiche
             </button>
@@ -1876,6 +1930,9 @@ export function ExamEditor({
             </span>
             {hasAnyVariants && (
               <span className="chip chip--cool">Varianti attive</span>
+            )}
+            {isDirty && (
+              <span className="chip chip--accent">Modifiche non salvate</span>
             )}
             <button
               type="button"
@@ -1894,7 +1951,7 @@ export function ExamEditor({
           </div>
         </div>
 
-        <div className="view-actions">
+        <div className="editor-toolbar-row">
           <div className="tab-strip" role="tablist" aria-label="Sezioni editor">
             <button
               type="button"
@@ -1916,72 +1973,84 @@ export function ExamEditor({
             </button>
           </div>
 
-          {draft.id && (
-            <div ref={exportMenuRef} className="popover-menu">
+          <div className="editor-toolbar-actions">
+            {activeTab === "questions" && slots.length > 0 && (
               <button
                 type="button"
                 className="btn"
-                aria-expanded={exportMenuOpen}
-                onClick={() => setExportMenuOpen((prev) => !prev)}
+                onClick={handleToggleAllQuestions}
               >
-                <Download size={16} aria-hidden="true" />
-                Esporta
+                {allExpanded ? "Comprimi tutte" : "Espandi tutte"}
               </button>
-              {exportMenuOpen && (
-                <div className="popover-panel" role="menu">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="popover-item"
-                    onClick={() => void handleExportDocx(false)}
-                  >
-                    <FileText size={15} aria-hidden="true" />
-                    Word (.docx) studente
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="popover-item"
-                    onClick={() => void handleExportDocx(true)}
-                  >
-                    <FileText size={15} aria-hidden="true" />
-                    Word (.docx) docente
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="popover-item"
-                    onClick={() => void handleExportMarkdown()}
-                  >
-                    <Download size={15} aria-hidden="true" />
-                    Markdown (.md)
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
+            )}
 
-          {draft.id && (
+            {draft.id && (
+              <div ref={exportMenuRef} className="popover-menu">
+                <button
+                  type="button"
+                  className="btn"
+                  aria-expanded={exportMenuOpen}
+                  onClick={() => setExportMenuOpen((prev) => !prev)}
+                >
+                  <Download size={16} aria-hidden="true" />
+                  Esporta
+                </button>
+                {exportMenuOpen && (
+                  <div className="popover-panel" role="menu">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="popover-item"
+                      onClick={() => void handleExportDocx(false)}
+                    >
+                      <FileText size={15} aria-hidden="true" />
+                      Word (.docx) studente
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="popover-item"
+                      onClick={() => void handleExportDocx(true)}
+                    >
+                      <FileText size={15} aria-hidden="true" />
+                      Word (.docx) docente
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="popover-item"
+                      onClick={() => void handleExportMarkdown()}
+                    >
+                      <Download size={15} aria-hidden="true" />
+                      Markdown (.md)
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {draft.id && (
+              <button
+                type="button"
+                className="btn btn--danger"
+                disabled={saving || deleting}
+                onClick={() => setConfirmDeleteOpen(true)}
+              >
+                <Trash2 size={16} aria-hidden="true" />
+                Elimina
+              </button>
+            )}
+
             <button
               type="button"
-              className="btn btn--danger"
+              className={`btn btn--primary ${saving ? "is-loading" : ""}`}
               disabled={saving || deleting}
-              onClick={() => setConfirmDeleteOpen(true)}
+              onClick={() => void handleSave()}
             >
-              <Trash2 size={16} aria-hidden="true" />
-              Elimina
+              <Save size={16} aria-hidden="true" />
+              Salva verifica
             </button>
-          )}
-
-          <button
-            type="button"
-            className={`btn btn--primary ${saving ? "is-loading" : ""}`}
-            disabled={saving || deleting}
-            onClick={() => void handleSave()}
-          >
-            <Save size={16} aria-hidden="true" />
-            Salva verifica
-          </button>
+          </div>
         </div>
       </div>
 
@@ -2179,49 +2248,41 @@ export function ExamEditor({
       {activeTab === "questions" && (
         <div className="stack-lg">
           {slots.length > 0 && (
-            <div className="exam-ribbon" aria-label="Navigazione rapida domande">
-              <div className="jump-pills">
-                {slots.map((slot, slotIdx) => {
-                  const isOpen = expandedIndices.includes(slotIdx);
-                  const warn = slot.items.some(({ question: q }) => {
-                    const sum = q.rubric_criteria.reduce(
-                      (acc, c) => acc + c.max_points,
-                      0
-                    );
+            <div className="exam-ribbon-dock">
+              <div className="exam-ribbon" aria-label="Navigazione rapida domande">
+                <div className="jump-pills">
+                  {slots.map((slot, slotIdx) => {
+                    const isOpen = expandedIndices.includes(slotIdx);
+                    const warn = slot.items.some(({ question: q }) => {
+                      const sum = q.rubric_criteria.reduce(
+                        (acc, c) => acc + c.max_points,
+                        0
+                      );
+                      return (
+                        q.q_type !== "closed" &&
+                        q.rubric_criteria.length > 0 &&
+                        Math.abs(sum - q.max_points) > 0.01
+                      );
+                    });
                     return (
-                      q.q_type !== "closed" &&
-                      q.rubric_criteria.length > 0 &&
-                      Math.abs(sum - q.max_points) > 0.01
+                      <button
+                        key={slot.groupKey}
+                        type="button"
+                        className={`jump-pill ${
+                          slotIdx === focusedIndex && isOpen
+                            ? "jump-pill--active"
+                            : ""
+                        } ${warn ? "jump-pill--warn" : ""}`}
+                        aria-current={slotIdx === focusedIndex ? "true" : undefined}
+                        onClick={() => jumpToQuestion(slotIdx)}
+                      >
+                        {slot.items.length > 1
+                          ? `D${slotIdx + 1} · ${slot.items.length}v`
+                          : `D${slotIdx + 1}`}
+                      </button>
                     );
-                  });
-                  return (
-                    <button
-                      key={slot.groupKey}
-                      type="button"
-                      className={`jump-pill ${
-                        slotIdx === focusedIndex && isOpen
-                          ? "jump-pill--active"
-                          : ""
-                      } ${warn ? "jump-pill--warn" : ""}`}
-                      aria-current={slotIdx === focusedIndex ? "true" : undefined}
-                      onClick={() => jumpToQuestion(slotIdx)}
-                    >
-                      {slot.items.length > 1
-                        ? `D${slotIdx + 1} · ${slot.items.length}v`
-                        : `D${slotIdx + 1}`}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="row-gap-xs">
-                <button
-                  type="button"
-                  className="btn btn--compact"
-                  onClick={handleToggleAllQuestions}
-                >
-                  {allExpanded ? "Comprimi tutte" : "Espandi tutte"}
-                </button>
+                  })}
+                </div>
               </div>
             </div>
           )}
@@ -2366,6 +2427,61 @@ export function ExamEditor({
               onClick={() => void handleConfirmDelete()}
             >
               Elimina verifica
+            </button>
+          </div>
+        </div>
+      </dialog>
+
+      <dialog
+        ref={leaveDialogRef}
+        className="modal-dialog"
+        aria-labelledby="editor-unsaved-title"
+        onCancel={(e) => {
+          e.preventDefault();
+          setConfirmLeaveOpen(false);
+        }}
+      >
+        <div className="stack-md">
+          <h2 id="editor-unsaved-title">Modifiche non salvate</h2>
+          <p>
+            Hai apportato modifiche alla verifica “{draft.title || "Nuova verifica"}” non ancora salvate. Vuoi salvarle prima di tornare all’elenco?
+          </p>
+          <div className="modal-actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={saving}
+              onClick={() => setConfirmLeaveOpen(false)}
+            >
+              Annulla
+            </button>
+            <button
+              type="button"
+              className="btn btn--danger"
+              disabled={saving}
+              onClick={() => {
+                setConfirmLeaveOpen(false);
+                onDirtyChange?.(false);
+                onBack();
+              }}
+            >
+              Scarta modifiche
+            </button>
+            <button
+              type="button"
+              className={`btn btn--primary ${saving ? "is-loading" : ""}`}
+              disabled={saving}
+              onClick={async () => {
+                const ok = await handleSave();
+                if (ok) {
+                  setConfirmLeaveOpen(false);
+                  onBack();
+                } else {
+                  setConfirmLeaveOpen(false);
+                }
+              }}
+            >
+              Salva ed esci
             </button>
           </div>
         </div>

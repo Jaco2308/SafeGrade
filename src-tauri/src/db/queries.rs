@@ -335,9 +335,18 @@ pub fn save_exam_with_questions(
     let mut group_label_seq: HashMap<String, usize> = HashMap::new();
     let mut next_slot_pos: i64 = 1;
 
+    let mut referenced_asset_ids: HashSet<String> = HashSet::new();
     tx.execute("DELETE FROM questions WHERE exam_id = ?1", params![exam_id])?;
 
     for q in input.questions {
+        for aid in crate::assets::extract_sg_asset_ids(&q.prompt_md) {
+            referenced_asset_ids.insert(aid);
+        }
+        for opt in &q.options {
+            for aid in crate::assets::extract_sg_asset_ids(opt) {
+                referenced_asset_ids.insert(aid);
+            }
+        }
         let q_id = q
             .id
             .filter(|s| !s.trim().is_empty())
@@ -448,6 +457,8 @@ pub fn save_exam_with_questions(
             ],
         )?;
     }
+
+    let _ = crate::assets::prune_unused_exam_assets(&tx, &exam_id, &referenced_asset_ids)?;
 
     tx.commit()?;
     get_exam(conn, &exam_id)
@@ -685,6 +696,7 @@ pub fn get_settings(conn: &Connection) -> Result<AppSettings, AppError> {
             "server_port" => settings.server_port = v,
             "theme" => settings.theme = v,
             "onboarding_completed" => settings.onboarding_completed = v,
+            "backup_to_documents" => settings.backup_to_documents = v.trim() == "1",
             _ => {}
         }
     }
@@ -749,6 +761,11 @@ pub fn update_settings(
     } else {
         "0"
     };
+    let backup_docs_val = if settings.backup_to_documents {
+        "1"
+    } else {
+        "0"
+    };
 
     let pairs = [
         ("ai_provider", settings.ai_provider.trim()),
@@ -777,6 +794,7 @@ pub fn update_settings(
         ("server_port", settings.server_port.trim()),
         ("theme", settings.theme.trim()),
         ("onboarding_completed", onboarding_val),
+        ("backup_to_documents", backup_docs_val),
     ];
 
     let tx = conn.transaction()?;
@@ -917,6 +935,45 @@ pub fn create_student(
         pin_code: pin,
         created_at,
     })
+}
+
+pub fn update_student(
+    conn: &Connection,
+    student_id: &str,
+    last_name: &str,
+    first_name: &str,
+) -> Result<StudentRecord, AppError> {
+    let ln = last_name.trim();
+    let fn_ = first_name.trim();
+    if ln.is_empty() || fn_.is_empty() {
+        return Err(AppError::Validation(
+            "Cognome e nome dello studente sono obbligatori.".to_string(),
+        ));
+    }
+    let affected = conn.execute(
+        "UPDATE students SET last_name = ?1, first_name = ?2 WHERE id = ?3",
+        params![ln, fn_, student_id],
+    )?;
+    if affected == 0 {
+        return Err(AppError::NotFound("Studente non trovato.".to_string()));
+    }
+    conn.query_row(
+        "SELECT id, class_id, last_name, first_name, pin_code, created_at
+         FROM students WHERE id = ?1",
+        params![student_id],
+        |row| {
+            Ok(StudentRecord {
+                id: row.get(0)?,
+                class_id: row.get(1)?,
+                last_name: row.get(2)?,
+                first_name: row.get(3)?,
+                pin_code: row.get(4)?,
+                created_at: row.get(5)?,
+            })
+        },
+    )
+    .optional()?
+    .ok_or_else(|| AppError::NotFound("Studente non trovato.".to_string()))
 }
 
 pub fn parse_students_text(raw: &str) -> Vec<(String, String)> {
@@ -1722,6 +1779,21 @@ pub fn approve_student_reauth(conn: &Connection, submission_id: &str) -> Result<
     Ok(())
 }
 
+pub fn get_submission_student_id(
+    conn: &Connection,
+    submission_id: &str,
+) -> Result<Option<String>, AppError> {
+    let sid = conn
+        .query_row(
+            "SELECT student_id FROM submissions WHERE id = ?1",
+            params![submission_id],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten();
+    Ok(sid)
+}
+
 fn force_submit_inner(
     conn: &Connection,
     submission_id: &str,
@@ -2033,6 +2105,22 @@ pub fn get_live_session_overview(
         } else {
             assigned_qs.len()
         };
+        let variant_summary = if !q_order.is_empty() {
+            let labels: Vec<&str> = assigned_qs
+                .iter()
+                .filter(|q| !q.variant_group_id.trim().is_empty() && !q.variant_label.trim().is_empty())
+                .map(|q| q.variant_label.trim())
+                .collect();
+            if labels.is_empty() {
+                None
+            } else if labels.iter().all(|l| *l == labels[0]) && labels.len() > 1 {
+                Some(format!("Var {}", labels[0]))
+            } else {
+                Some(labels.join("·"))
+            }
+        } else {
+            None
+        };
 
         submissions.push(LiveStudentRow {
             id: row.0,
@@ -2060,6 +2148,7 @@ pub fn get_live_session_overview(
             max_points: row.16,
             final_grade_tenths: row.17,
             grading_status,
+            variant_summary,
         });
     }
 

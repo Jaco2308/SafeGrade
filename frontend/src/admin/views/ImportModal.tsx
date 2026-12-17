@@ -18,13 +18,14 @@ import {
   pickInitialProvider,
 } from "../components/AiProviderPicker";
 import { NumericStepper } from "../../shared/NumericStepper";
-import type {
-  AiAuthorProgressEvent,
-  AiImportProfile,
-  AiProviderStatusItem,
-  ExamDetail,
-  ExamImportPreview,
-  QuestionType,
+import {
+  pathBasename,
+  type AiAuthorProgressEvent,
+  type AiImportProfile,
+  type AiProviderStatusItem,
+  type ExamDetail,
+  type ExamImportPreview,
+  type QuestionType,
 } from "../../shared/types";
 
 interface ImportModalProps {
@@ -219,13 +220,20 @@ export function ImportModal({
   ) {
     setPreview((prev) => {
       if (!prev) return null;
+      const target = prev.exam.questions[idx];
+      const gid = (target?.variant_group_id ?? "").trim();
+      const syncPoints = gid.length > 0 && patch.max_points !== undefined;
       return {
         ...prev,
         exam: {
           ...prev.exam,
-          questions: prev.exam.questions.map((q, i) =>
-            i === idx ? { ...q, ...patch } : q
-          ),
+          questions: prev.exam.questions.map((q, i) => {
+            if (i === idx) return { ...q, ...patch };
+            if (syncPoints && (q.variant_group_id ?? "").trim() === gid) {
+              return { ...q, max_points: patch.max_points! };
+            }
+            return q;
+          }),
         },
       };
     });
@@ -234,11 +242,34 @@ export function ImportModal({
   function removePreviewQuestion(idx: number) {
     setPreview((prev) => {
       if (!prev) return null;
+      const target = prev.exam.questions[idx];
+      const gid = (target?.variant_group_id ?? "").trim();
+      const remaining = prev.exam.questions.filter((_, i) => i !== idx);
+      if (gid) {
+        const siblings = remaining.reduce<number[]>((acc, q, i) => {
+          if ((q.variant_group_id ?? "").trim() === gid) acc.push(i);
+          return acc;
+        }, []);
+        if (siblings.length === 1) {
+          remaining[siblings[0]] = {
+            ...remaining[siblings[0]],
+            variant_group_id: "",
+            variant_label: "",
+          };
+        } else {
+          siblings.forEach((si, order) => {
+            remaining[si] = {
+              ...remaining[si],
+              variant_label: String.fromCharCode(65 + (order % 26)),
+            };
+          });
+        }
+      }
       return {
         ...prev,
         exam: {
           ...prev.exam,
-          questions: prev.exam.questions.filter((_, i) => i !== idx),
+          questions: remaining,
         },
       };
     });
@@ -421,12 +452,12 @@ export function ImportModal({
           <div className="panel-inset stack-sm">
             {examFilePath && (
               <p className="field-helper">
-                File verifica: {examFilePath.split("/").pop() || examFilePath}
+                File verifica: {pathBasename(examFilePath)}
               </p>
             )}
             {gridFilePath && (
               <p className="field-helper">
-                File griglia: {gridFilePath.split("/").pop() || gridFilePath}
+                File griglia: {pathBasename(gridFilePath)}
               </p>
             )}
           </div>
@@ -560,12 +591,15 @@ export function ImportModal({
                     </tr>
                   </thead>
                   <tbody>
-                    {preview.exam.questions.map((q, idx) => (
+                    {preview.exam.questions.map((q, idx) => {
+                      const vLabel = (q.variant_label ?? "").trim();
+                      const rowBadge = vLabel ? `${idx + 1} (${vLabel})` : `${idx + 1}`;
+                      return (
                       <tr key={idx}>
-                        <td className="measured">{idx + 1}</td>
+                        <td className="measured">{rowBadge}</td>
                         <td>
                           <select
-                            aria-label={`Tipo domanda ${idx + 1}`}
+                            aria-label={`Tipo domanda ${rowBadge}`}
                             className="select select--compact"
                             value={q.q_type}
                             onChange={(e) =>
@@ -587,7 +621,7 @@ export function ImportModal({
                             min={0.25}
                             max={100}
                             step={0.25}
-                            ariaLabel={`Punti domanda ${idx + 1}`}
+                            ariaLabel={`Punti domanda ${rowBadge}`}
                             onChange={(next) =>
                               updatePreviewQuestion(idx, { max_points: next })
                             }
@@ -597,14 +631,15 @@ export function ImportModal({
                           <button
                             type="button"
                             className="btn btn--quiet icon-btn"
-                            aria-label={`Elimina domanda ${idx + 1}`}
+                            aria-label={`Elimina domanda ${rowBadge}`}
                             onClick={() => removePreviewQuestion(idx)}
                           >
                             <Trash2 size={14} aria-hidden="true" />
                           </button>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

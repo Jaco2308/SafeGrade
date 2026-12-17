@@ -3,6 +3,7 @@ pub mod routes;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::extract::DefaultBodyLimit;
@@ -32,6 +33,7 @@ pub struct ExamAssets;
 #[derive(Clone)]
 pub struct ServerState {
     pub db: Database,
+    pub data_dir: PathBuf,
     pub rate_limiter: Arc<RateLimiter>,
     pub runtime_dirs: RuntimeDirs,
     pub heavy_runtime_semaphore: Arc<Semaphore>,
@@ -319,6 +321,7 @@ mod tests {
         let runtime_dirs = RuntimeDirs::new(runtime_tmp.path(), None);
         let state = ServerState {
             db: db.clone(),
+            data_dir: runtime_tmp.path().to_path_buf(),
             rate_limiter: Arc::new(RateLimiter::new()),
             runtime_dirs: runtime_dirs.clone(),
             heavy_runtime_semaphore: Arc::new(Semaphore::new(
@@ -1384,6 +1387,7 @@ mod tests {
         let runtime_tmp = tempfile::tempdir().unwrap();
         let state = ServerState {
             db: db.clone(),
+            data_dir: runtime_tmp.path().to_path_buf(),
             rate_limiter: Arc::new(RateLimiter::new()),
             runtime_dirs: RuntimeDirs::new(runtime_tmp.path(), None),
             heavy_runtime_semaphore: Arc::new(Semaphore::new(4)),
@@ -1685,6 +1689,7 @@ mod tests {
         let runtime_tmp = tempfile::tempdir().unwrap();
         let state = ServerState {
             db: db.clone(),
+            data_dir: runtime_tmp.path().to_path_buf(),
             rate_limiter: Arc::new(RateLimiter::new()),
             runtime_dirs: RuntimeDirs::new(runtime_tmp.path(), None),
             heavy_runtime_semaphore: Arc::new(Semaphore::new(4)),
@@ -1843,6 +1848,7 @@ mod tests {
         let runtime_tmp = tempfile::tempdir().unwrap();
         let state = ServerState {
             db: db.clone(),
+            data_dir: runtime_tmp.path().to_path_buf(),
             rate_limiter: Arc::new(RateLimiter::new()),
             runtime_dirs: RuntimeDirs::new(runtime_tmp.path(), None),
             heavy_runtime_semaphore: Arc::new(Semaphore::new(4)),

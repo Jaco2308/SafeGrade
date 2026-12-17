@@ -913,6 +913,7 @@ pub async fn forward_tunnelmole_request(
         if lower.is_empty()
             || lower == "host"
             || lower == "content-length"
+            || lower == "cf-connecting-ip"
             || is_hop_by_hop_header(&lower)
         {
             continue;
@@ -1787,6 +1788,42 @@ mod tests {
         )
         .await;
         assert_eq!(huge_resp.status_code, 413);
+
+        // Spoofed CF-Connecting-IP header must be stripped by Tunnelmole forwarder (`S1`).
+        let mut cf_headers = HashMap::new();
+        cf_headers.insert(
+            "CF-Connecting-IP".to_string(),
+            serde_json::Value::String("1.2.3.4".to_string()),
+        );
+        let app_hdr = Router::new().route(
+            "/check-hdr",
+            get(|hdrs: HeaderMap| async move {
+                if hdrs.contains_key("cf-connecting-ip") {
+                    (StatusCode::BAD_REQUEST, "leaked")
+                } else {
+                    (StatusCode::OK, "clean")
+                }
+            }),
+        );
+        let l2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let p2 = l2.local_addr().unwrap().port();
+        let s2 = tokio::spawn(async move {
+            let _ = axum::serve(l2, app_hdr).await;
+        });
+        let cf_resp = forward_tunnelmole_request(
+            &client,
+            p2,
+            TunnelmoleForwardedRequest {
+                request_id: "r-cf".into(),
+                url: "/check-hdr".into(),
+                method: "GET".into(),
+                headers: cf_headers,
+                body: None,
+            },
+        )
+        .await;
+        assert_eq!(cf_resp.status_code, 200);
+        s2.abort();
 
         server.abort();
     }

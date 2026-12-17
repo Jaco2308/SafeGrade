@@ -309,7 +309,7 @@ pub async fn call_anthropic_api(
     // Uses forced tool-choice schema emission with zero host tools attached (`I13`).
     let payload = serde_json::json!({
         "model": safe_model,
-        "max_tokens": 8192,
+        "max_tokens": 16384,
         "temperature": 0.2,
         "system": system_msg,
         "messages": [

@@ -666,6 +666,8 @@ pub struct AppSettings {
     pub theme: String,
     #[serde(default = "default_onboarding_completed")]
     pub onboarding_completed: String,
+    #[serde(default)]
+    pub backup_to_documents: bool,
 }
 
 fn default_agy_model() -> String {
@@ -741,6 +743,7 @@ impl Default for AppSettings {
             server_port: "3847".to_string(),
             theme: "system".to_string(),
             onboarding_completed: default_onboarding_completed(),
+            backup_to_documents: false,
         }
     }
 }
@@ -888,6 +891,8 @@ pub struct LiveStudentRow {
     pub max_points: f64,
     pub final_grade_tenths: Option<f64>,
     pub grading_status: GradingStatus,
+    #[serde(default)]
+    pub variant_summary: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1055,6 +1060,8 @@ pub struct GenerateExamRequest {
     pub closed_count: usize,
     pub open_count: usize,
     pub code_count: usize,
+    #[serde(default = "default_variants_per_question")]
+    pub variants_per_question: usize,
     #[serde(default)]
     pub code_language: Option<CodeLanguage>,
     #[serde(default = "default_difficulty")]
@@ -1071,6 +1078,10 @@ pub struct GenerateExamRequest {
 
 fn default_difficulty() -> String {
     "intermedio".to_string()
+}
+
+fn default_variants_per_question() -> usize {
+    1
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

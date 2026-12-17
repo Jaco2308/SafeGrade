@@ -22,13 +22,13 @@ Applicazione desktop open-source (**GNU GPL v3.0**) cross-platform (**macOS Univ
 
 ---
 
-## Funzionalità principali (`v0.4.0`)
+## Funzionalità principali (`v0.4.1`)
 
-- **Classi & PIN:** importazione studenti CSV/testo e PIN personale a 4 cifre per l’autenticazione in SEB.
+- **Classi, PIN & Stampa:** importazione studenti CSV/testo, ricerca rapida e modifica nominativi (con PIN invariato), PIN personali a 4 cifre **mascherati di default alla LIM** (`••••` con auto-hide a 30s) e modale **Stampa PIN** con 3 modalità (*Tutti in elenco*, *Tutti singolarmente* a biglietti ritagliabili o 1 per pagina, *Solo alcuni selezionati*), foglio A4 stampabile nel browser ed export Word `.docx`.
 - **Editor Verifiche Hybrid B+A, Immagini & Varianti:**
   - Domande **Chiuse** (tutto-o-niente), **Aperte** e **Codice** (**9 linguaggi** con CodeMirror 6: HTML/CSS, JavaScript, Python, SQL, PHP, **C**, C++, Java e **C POSIX (Processi)**), `NumericStepper`, griglia di valutazione, schema SQL / `stdin` di esempio e anteprima studente eseguibile.
   - **Immagini nelle tracce & Codice-Immagine Canvas:** carica, incolla o trascina immagini **PNG / JPEG / WebP** (max 2 MB, zero SVG) nelle tracce, esportate automaticamente anche in `.docx` e `Schede_Feedback.html`; opzione **Mostra codice nei testi come immagine** per disegnare gli snippet teorici su `<canvas>` HiDPI non selezionabile.
-  - **Varianti equivalenti (A/B/C…):** aggiungi versioni alternative della stessa domanda con assegnazione casuale bilanciata per studente e punteggio massimo equo in aula, correzione ed export.
+  - **Varianti equivalenti (A/B/C…):** barra varianti sempre visibile nell’editor (`Variante A` di default con aggiunta/rimozione fisse a destra) e generazione multi-variante (`1–5` varianti per domanda con criteri e soluzioni dedicate) anche da **Genera con AI**, con assegnazione casuale bilanciata per studente, badge varianti in *Sessione Live* e punteggio massimo equo in aula, correzione ed export.
   - **Sezioni sequenziali opzionali** (spente di default): consenti di completare e sigillare la parte di teoria prima di sbloccare gli esercizi di codice.
 - **Compilatore 100% client-side, Micro-VM C POSIX, Terminale CLI Real-Time & Mini-Inspector (zero codice studente sul PC docente):**
   - Esecuzione isolata nel browser dello studente (SEB 3.x) e nella vista **Correzione** (con anteprima HTML/PHP a JS spento di default).
@@ -107,7 +107,7 @@ CARGO_HTTP_CAINFO="$SSL_CERT_FILE" npm run tauri build -- --bundles app
 Per pubblicare un aggiornamento contemporaneamente per **macOS Universal (`.dmg`)**, **Windows (`-setup.exe`)** e **Linux (`.AppImage` + `.deb`)** su GitHub Releases:
 
 ```bash
-./scripts/release.sh 0.4.0
+./scripts/release.sh 0.4.1
 ```
 
 In alternativa, da **GitHub → Actions → Release SafeGrade → Run workflow** puoi lanciare una build mirata (`all`, `macos`, `windows` o `linux`).
