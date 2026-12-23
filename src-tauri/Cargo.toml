@@ -33,7 +33,7 @@ brotli = "7"
 tar = "0.4"
 quick-xml = "0.37"
 axum = { version = "0.8", features = ["json"] }
-tower-http = { version = "0.6", features = ["compression-gzip"] }
+tower-http = { version = "0.7", features = ["compression-gzip"] }
 rust-embed = "8"
 mime_guess = "2"
 sha2 = "0.10"
